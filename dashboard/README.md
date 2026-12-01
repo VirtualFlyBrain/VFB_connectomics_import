@@ -9,8 +9,16 @@ release, and does it need updating** — without anyone maintaining a board by h
 
 Generated output is **never committed** — it is built into `site/` and published to
 GitHub Pages by the [`Connectome dashboard`](../.github/workflows/dashboard.yml)
-workflow (nightly + on push + manual). Nothing regenerating lives in git, so it can
-never cause a merge conflict.
+workflow: nightly at 05:30 UTC, on push to main, and on demand from the workflow's
+**Run workflow** button. Nothing regenerating lives in git, so it can never cause a
+merge conflict.
+
+**When something breaks.** If any check could not run (an endpoint down, a query
+rejected, a secret missing) the page still publishes, with a "N check(s) could not
+run" link, and then the run fails, so it shows red in Actions. GitHub emails a failed
+*scheduled* run to whoever last edited the `cron:` line in the workflow. If the
+nightly run stops altogether, the page shows a red banner once it is more than 36
+hours old.
 
 ## How it reads
 
@@ -21,12 +29,12 @@ Rows are connectomes, columns are stages. Each cell has two parts:
 | **Fill colour** | the work state |
 | **Live dot** | whether it is actually live in the current release (checked in PDB) |
 
-Fill: 🟩 done (built & uploaded) · 🟧 needs update · 🟥 in progress / not live ·
+Fill: 🟩 done for the current release · 🟧 needs update · 🟥 in progress ·
 ⬜ not started · 🔳 unknown (a probe couldn't tell).
 Dot: 🔵 / ● live now · ⚪ / ○ done but **not live yet**.
 
-So 🟩● = live; 🟩○ = uploaded to the data server but not yet loaded into the
-running release; 🟧 = a newer upstream version exists.
+So 🟩● = live; 🟩○ = done (built, or curated in the KB) but not yet in the running
+release; 🟧 = built from an older release, or a newer upstream version exists.
 
 ## The one file you edit: `connectomes.yaml`
 
@@ -38,30 +46,52 @@ Each cell can define up to three probes:
 
 ```yaml
 n2n:
-  fill:   {type: owl_header, match: 'connectome_BANC_n2n\.owl'} # colour
-  update: {type: neuprint_upstream}                             # -> orange if newer
-  live:   {type: pdb_cypher}                                    # -> the dot
+  fill:   {type: owl_file, path: src/.../data_owl/connectome_manc.owl.gz} # colour
+  update: {type: neuprint_upstream}                    # -> orange if newer upstream
+  live:   {type: pdb_cypher}                           # -> the dot
 ```
 
 ### Probe types
 
 | Type | Checks | Notes |
 |---|---|---|
-| `owl_index` | matching OWL live on `virtualflybrain.org/data/VFB/OWL/` | auto-discovers filenames from the directory listing |
-| `owl_header` | as `owl_index`, then the release the file's header records | reads the stamped version IRI (Site) and compares it with the target; see below. Used for n2n |
-| `repo_glob` | matching artifact present in this repo | e.g. a built TSV not yet uploaded |
-| `jenkins` | a Jenkins job's status | running → in progress, success → done. Needs `meta.jenkins_base` + a `job` name |
+| `owl_file` | which release a built OWL is from, against the current one | reads the header of a repo file (`path:`), a remote file (`url:`) or the newest data-server match (`match:`). See below. Used for n→n and n→r |
+| `images` | share of the Site's neurons with a registered skeleton or mesh, and a HEAD request for a random sample of 10 of those files on the data server | **Skeletons / Meshes**. Done at ≥ 99% imaged with every sampled file served (`min_fraction`, `sample`) |
+| `rois` | individuals in the connectome's ROI DataSet (`roi_dataset`, e.g. `Berg2025aroi`) | **ROIs loaded** |
+| `painted_domains` | those ROIs whose `in_register_with` edge carries a domain `index`, i.e. painted into the template's domain stack | **Painted domains** |
+| `typing` | share of the Site's neurons with an FBbt type other than neuron / adult neuron / larval neuron (the connectome-curation records) | **FBbt annotations**. Done at ≥ 90% (`min_fraction`) |
+| `retired` | every earlier Site (`term_replaced_by` → current): its neurons that are not on the current Site are all `Deprecated` | **Old version retired**. Done when there is no earlier Site |
 | `neuprint_upstream` | is a newer version available upstream | *update* probe; needs `NEUPRINT_TOKEN` env |
 | `gcs_versions` | newer version folder in a public GCS bucket | *update* probe; tokenless (BANC) |
-| `pdb_cypher` | is it live in PDB right now | *live* probe (and a *fill* probe for neurons). Uses a stage-aware default query, or a `query:` you supply |
+| `pdb_cypher` | is it live in PDB right now | *live* probe (and a *fill* probe for neurons, and for CATMAID n→n, which each release builds from the live server). Uses a stage-aware default query, or a `query:` you supply |
 | `pdb_dataset` | does this version's `Site` (+ `DataSet`) record exist in **PDB**, and is it flagged `is_data_source`? | *fill* probe for the **Dataset record** column, as *published* |
 | `kb_dataset` | same three-state check against the **KB** | *fill* probe for **Dataset record**. Prefer this — see below. Needs `KB_USER`/`KB_PASSWORD` |
 | `kb_cypher` | is it curated in the KB right now | *fill* probe for cells where "done" ≠ "live", e.g. neurons loaded but not yet released |
+| `owl_index`, `repo_glob`, `jenkins` | file on the data server / in the repo; Jenkins job state | not used at present |
 | `manual` | a fixed `state:` | last resort — **will drift**, avoid |
+
+`images`, `rois`, `painted_domains`, `typing` and `retired` query the KB by default
+(`store: kb`; `store: pdb` to change). Used as a cell's `live:` probe they run the
+same check against PDB. If the KB can't be queried they fall back to PDB, with a note
+(and the run counts it as a check that could not run).
 
 Any probe that can't reach its endpoint degrades to 🔳 unknown; it never breaks
 generation. A cell with **no probe wired** is also 🔳 unknown — never ⬜, because
 "we never checked" is a different claim from "this work has not begun".
+
+## The current Site: followed, not typed
+
+Each connectome's `vfb_site` / `kb_site` in the manifest is an **anchor**. At build
+time the generator follows `term_replaced_by` from it to the end of the chain (KB
+first, then PDB), uses that as the target Site, finds PDB's spelling of it, and takes
+`version` from its label (`...MANC:v1.2.3` → `1.2.3`). A new release therefore needs no
+manifest edit: when MANC moved from 1.2.1 to 1.2.3 the dashboard followed it, and its
+n→n and n→r files, still built from 1.2.1, turned orange. The Version cell's tooltip
+says which Site is current and whether the manifest's is superseded.
+
+When the chain moves past the manifest's Site, `vfb_dataset` / `kb_dataset` are
+ignored, because they name the older release. Set `pin_site: true` on a connectome to
+switch the resolution off.
 
 ### The `dataset` column
 
@@ -91,55 +121,66 @@ neuPrint hyphen (`male-cns_v1_0`), PDB underscores it (`male_cns_v1_0`). Give
 the KB probes fall back to the `vfb_*` keys when they don't (BANC, e.g., is
 `BANC888` in both).
 
-## Which release an uploaded artifact is from: `owl_header`
+## Which release a built file is from: `owl_file`
 
-The n2n cells use the `owl_header` probe. Like `owl_index` it finds the newest
-matching file on the data server, then it **range-requests the first 64 kB** and reads
-the version IRI the build stamped there — `.../<Site>_import.owl`, where `<Site>` is
-the VFB Site short_form (see the README, "Artifact versions"):
+The release pipeline (vfb-k8s, Argo `vfb-data-release`) no longer reads connectivity
+files from the data server. Each run takes:
+
+- **n→n**: `data_owl/connectome_*.owl.gz` from this repo's `main` (CATMAID n→n is
+  built by the run itself from the live CATMAID server);
+- **n→r**: `region_connectivity_*.owl.gz` from the root of
+  [vfb-region-connectivity](https://github.com/VirtualFlyBrain/vfb-region-connectivity)'s
+  `main`.
+
+So the dashboard checks those files, not the data server: a rebuild merged to `main`
+is what the next release loads. (The `connectome_*.owl` copies still at the top of
+`/data/VFB/OWL/` on the data server are from the old Jenkins movers and are not
+updated.)
+
+`owl_file` reads the first 64 kB of the file (a local read for `path:`; a `Range`
+request for `url:`, gzip-decoded as far as it goes) and judges the release it records:
 
 | Header | Cell |
 |---|---|
-| version IRI names the target Site (`kb_site` / `vfb_site`; KB and PDB spellings both match) | 🟩 done, with the stamped `dc:source` |
-| version IRI names another Site | 🟧 needs update — built from another release |
-| no version IRI | 🟧 needs update — "release not recorded in the file" |
+| version IRI `.../<Site>_import.owl` naming the current Site (either spelling) | 🟩 done |
+| version IRI naming another Site | 🟧 needs update — built from another release |
+| no version IRI, but `owl:versionInfo` (vfb-region-connectivity) equal to the current version | 🟩 done |
+| `owl:versionInfo` for another version | 🟧 needs update |
+| neither | 🟧 needs update — "release not recorded in the file" |
+| file absent (repo) / 404 (`url:`) | ⬜ not started |
 
-Filenames carry no version, and don't need to: the file says what it is. Files built
-before the stamping existed show orange until rebuilt, which is accurate — nothing
-recorded their release. (Recovering one by hand meant range-requesting 3 MB of the old
-451 MB BANC file and testing its VFB IDs against KB dataset membership — 0/400 were
-v888-only, 78/400 were neurons dropped in v888 — and `last-modified` was no help: that
-file was dated two months after its newest input.)
-
-The parser is kept in step with `connectivity/provenance.py` by
-`tests/test_provenance.py`.
+The version-IRI parser is kept in step with `connectivity/provenance.py` by
+`tests/test_provenance.py`; the rest is covered by `tests/test_dashboard.py`.
 
 ### `built_version`
 
-`version` is the version being **targeted**. The update probes (`gcs_versions`,
-`neuprint_upstream`) compare upstream against `built_version` when it is present,
-falling back to `version`. It was the interim answer to "the file can't say what it was
-built from" and is no longer needed for n2n cells, whose release `owl_header` reads from
-the file itself; keep it only for a cell whose artifact cannot record its release.
+`version` is the version being **targeted** (now taken from the current Site). The
+update probes (`gcs_versions`, `neuprint_upstream`) compare upstream against
+`built_version` when it is present, falling back to `version`. Keep it only for a cell
+whose artifact cannot record its release.
 
 ## Common edits
 
-- **Add a connectome** → append an entry under `connectomes:` with its
-  `vfb_site` (must match a live PDB Site short_form) and a probe per stage.
+- **Add a connectome** → append an entry under `connectomes:` with any one of its
+  Sites as `vfb_site` (PDB spelling; add `kb_site` if the KB spells it differently),
+  its `roi_dataset`, and a probe per stage.
+- **A new release of a connectome** → nothing, if the new Site is linked from the old
+  one by `term_replaced_by`.
 - **Add a stage/column** → add one line under `stages:` and a `fill` probe for it
   on each connectome.
-- **Wire skeleton status** → set `meta.jenkins_base` and each `skel.fill.job`.
-- **Wire a live check for a new column** → add `live: {type: pdb_cypher, query: "..."}`
-  (or rely on the built-in defaults for neurons / n2n / n2r).
 
 ## Run locally
 
 ```bash
 pip install pyyaml certifi
-python dashboard/generate.py
+python dashboard/generate.py            # --strict: exit 1 if a check could not run
 # writes dashboard/site/index.html and dashboard/site/STATUS.md (gitignored)
 open dashboard/site/index.html
 ```
+
+KB probes need `KB_USER` / `KB_PASSWORD` (environment or a gitignored `.env`).
+`KB_TX_URL` overrides the KB endpoint, e.g. to use kbw on the VPN:
+`KB_TX_URL=https://kbw.virtualflybrain.org/db/data/transaction/commit`.
 
 ## How the live check works
 
