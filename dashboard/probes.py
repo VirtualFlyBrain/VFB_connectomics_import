@@ -784,6 +784,10 @@ class StoreUnavailable(Exception):
     """The store can't be queried (no credentials / no URL configured)."""
 
 
+class NotConfigured(Exception):
+    """The manifest lacks what this probe needs (e.g. no roi_dataset)."""
+
+
 def _cypher(ctx, store, query, params=None):
     """Rows of one read-only statement against 'kb' or 'pdb'. Raises on failure."""
     if store == "kb":
@@ -947,7 +951,7 @@ def probe_images(cfg, ctx, connectome, stage_id=None):
     if not img:
         return "not_started", "none of %d neurons has a skeleton or mesh in %s" % (n, where)
     detail = "%d of %d neurons imaged in %s (%s)" % (img, n, where, _pct(img, n))
-    k = int(cfg.get("sample", 5))
+    k = int(cfg.get("sample", 10))
     missing = []
     for obj, swc in _cypher(ctx, store, _IMAGE_SAMPLE_Q, {"sf": sf, "k": k}):
         url = _first_url(obj) or _first_url(swc)
@@ -972,7 +976,7 @@ _ROI_Q = ("MATCH (:DataSet {short_form:$ds})<-[:has_source]-(i:Individual) "
 def _roi_counts(cfg, ctx, connectome):
     ds = cfg.get("dataset") or connectome.get("roi_dataset")
     if not ds:
-        raise StoreUnavailable("no roi_dataset in manifest")
+        raise NotConfigured("no roi_dataset in manifest")
     store = cfg.get("store", "kb")
     n, img, painted = _cypher(ctx, store, _ROI_Q, {"ds": ds})[0]
     return ds, store.upper(), n or 0, img or 0, painted or 0
@@ -1093,7 +1097,14 @@ def run_fill(cfg, ctx, connectome, stage_id):
         return "unknown", "unknown probe type: %s" % cfg.get("type")
     try:
         state, detail = fn(cfg, ctx, connectome, stage_id)
+    except NotConfigured as e:
+        return "unknown", str(e)
     except StoreUnavailable as e:
+        if cfg.get("type") in _STORE_PROBES and cfg.get("store", "kb") == "kb":
+            # Better a PDB answer (a release behind) than none; the note keeps
+            # the run marked as having a broken check.
+            state, detail = run_fill(dict(cfg, store="pdb"), ctx, connectome, stage_id)
+            return state, "%s; showing PDB instead: %s" % (_scrub(str(e)), detail)
         return "unknown", _scrub(str(e))
     except Exception as e:                # noqa: BLE001
         return "unknown", _scrub("probe error: %s" % e)

@@ -12,6 +12,8 @@ No arguments; all configuration lives in connectomes.yaml.
 import datetime
 import html
 import os
+import re
+import sys
 
 import yaml
 
@@ -100,6 +102,28 @@ def evaluate(manifest, ctx):
     return rows, stage_ids
 
 
+# A cell whose detail matches this could not be checked because something broke
+# (endpoint down, query rejected, credential missing) rather than because the
+# manifest has no probe for it. The run reports these and fails after publishing.
+_CHECK_FAILED_RE = re.compile(
+    r"unreachable|probe error|query error|could not|not set|returned no rows|"
+    r"unexpected .* response", re.IGNORECASE)
+
+
+def failed_checks(rows, stage_ids):
+    """['<connectome> / <stage>: <detail>', ...] for every check that broke."""
+    out = []
+    for r in rows:
+        for s in stage_ids:
+            detail = r["cells"][s]["detail"]
+            if _CHECK_FAILED_RE.search(detail):
+                out.append("%s / %s: %s" % (r["c"].get("label", r["c"]["id"]), s, detail))
+        note = r.get("target_note") or ""
+        if _CHECK_FAILED_RE.search(note) or "not resolved" in note:
+            out.append("%s / target Site: %s" % (r["c"].get("label", r["c"]["id"]), note))
+    return out
+
+
 # --------------------------------------------------------------------------- #
 # HTML
 # --------------------------------------------------------------------------- #
@@ -122,9 +146,23 @@ td.cell{width:34px;height:34px;text-align:center;border-radius:6px;position:rela
 .legend .sw{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:5px}
 .controls{margin:12px 0}
 .hidden{display:none}
+.banner{background:#c62828;color:#fff;padding:8px 12px;border-radius:6px;margin:0 0 12px}
+.banner a{color:#fff}
+.warn{color:#c62828}
 """
 
 JS = """
+// The page is only rebuilt by the nightly workflow; if that stops, the old page
+// stays up and looks current. Say so once it is more than 36 hours old.
+(function(){
+  var b = document.getElementById('stale');
+  var t = Date.parse(b.dataset.generated);
+  var hours = (Date.now() - t) / 36e5;
+  if (t && hours > 36) {
+    b.querySelector('span').textContent = Math.round(hours) + ' hours';
+    b.classList.remove('hidden');
+  }
+})();
 function onlyAttention(cb){
   document.querySelectorAll('tr.row').forEach(function(tr){
     var flag = tr.dataset.attention === '1';
@@ -146,10 +184,17 @@ def _cell_html(cell):
             % (colour, text, tip, glyph, dot))
 
 
-def render_html(manifest, rows, stage_ids, when):
+def render_html(manifest, rows, stage_ids, when, iso_when="", failures=()):
     meta = manifest.get("meta", {})
     repo = meta.get("github_repo", "")
     labels = {s["id"]: s["label"] for s in manifest["stages"]}
+    actions_url = ("https://github.com/%s/actions/workflows/dashboard.yml" % repo
+                   if repo else "#")
+    fail_note = ""
+    if failures:
+        fail_note = (' · <a class="warn" href="%s" title="%s">%d check(s) could not run</a>'
+                     % (html.escape(actions_url, quote=True),
+                        html.escape("\n".join(failures), quote=True), len(failures)))
 
     head = ["<th></th>", "<th>Version</th>"]
     head += ['<th class="stage">%s</th>' % html.escape(labels[s]) for s in stage_ids]
@@ -190,14 +235,17 @@ def render_html(manifest, rows, stage_ids, when):
     return """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>VFB Connectome Import Status</title><style>%s</style></head><body>
+<div id="stale" class="banner hidden" data-generated="%s">This page is <span></span> old:
+the nightly rebuild may be failing. <a href="%s">Check the workflow runs</a>.</div>
 <h1>VFB Connectome Import Status</h1>
-<p class="sub">Auto-generated %s · fill = work state · dot = live in PDB release</p>
+<p class="sub">Auto-generated %s · fill = work state · dot = live in PDB release%s</p>
 <div class="controls"><label><input type="checkbox" onchange="onlyAttention(this)">
 Show only rows needing attention</label></div>
 <table><thead><tr>%s</tr></thead><tbody>%s</tbody></table>
 <div class="legend">%s</div>
 <script>%s</script></body></html>""" % (
-        CSS, html.escape(when), "".join(head), "".join(body),
+        CSS, html.escape(iso_when, quote=True), html.escape(actions_url, quote=True),
+        html.escape(when), fail_note, "".join(head), "".join(body),
         "".join(legend), JS)
 
 
@@ -255,14 +303,17 @@ def main():
     manifest = load_manifest()
     ctx = build_context(manifest.get("meta", {}))
     rows, stage_ids = evaluate(manifest, ctx)
-    when = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    now = datetime.datetime.now(datetime.timezone.utc)
+    when = now.strftime("%Y-%m-%d %H:%M UTC")
+    failures = failed_checks(rows, stage_ids)
 
     # Generated output goes ONLY into site/ (published to GitHub Pages, never
     # committed to git) — so regenerating can never cause a merge conflict.
     site_dir = os.path.join(HERE, "site")
     os.makedirs(site_dir, exist_ok=True)
     with open(os.path.join(site_dir, "index.html"), "w") as f:
-        f.write(render_html(manifest, rows, stage_ids, when))
+        f.write(render_html(manifest, rows, stage_ids, when,
+                            now.isoformat(timespec="seconds"), failures))
     with open(os.path.join(site_dir, "STATUS.md"), "w") as f:
         f.write(render_markdown(manifest, rows, stage_ids, when))
 
@@ -278,6 +329,17 @@ def main():
     if url:
         print("Live dashboard: " + url)
 
+    # Kept outside site/ so it is not published; the workflow reads it after the
+    # deploy and fails the run, so a broken check shows as a red run (and an
+    # email) without holding back the rest of the page.
+    with open(os.path.join(HERE, "failed_checks.txt"), "w") as f:
+        f.write("".join(line + "\n" for line in failures))
+    if failures:
+        print("\n%d check(s) could not run:" % len(failures))
+        for line in failures:
+            print("  " + line)
+    return 1 if failures and "--strict" in sys.argv else 0
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

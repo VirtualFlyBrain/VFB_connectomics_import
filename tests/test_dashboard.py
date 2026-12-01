@@ -128,3 +128,14 @@ def test_store_probe_as_live_probe_runs_against_pdb(monkeypatch):
     monkeypatch.setattr(probes, "_cypher", fake)
     live, detail = probes.run_live({"type": "typing"}, {}, {"vfb_site": "S"}, "types")
     assert live is True and seen == ["pdb"] and detail.startswith("live: ")
+
+
+def test_failed_checks_picks_out_broken_probes_only():
+    import sys
+    sys.path.insert(0, os.path.join(HERE, "..", "dashboard"))
+    import generate
+    rows = [{"c": {"id": "x", "label": "X"}, "target_note": "current Site S (from KB)",
+             "cells": {"a": {"detail": "PDB unreachable: timed out"},
+                       "b": {"detail": "no probe configured for this cell"},
+                       "c": {"detail": "no roi_dataset in manifest"}}}]
+    assert generate.failed_checks(rows, ["a", "b", "c"]) == ["X / a: PDB unreachable: timed out"]
