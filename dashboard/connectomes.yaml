@@ -251,7 +251,9 @@ connectomes:
       n2n:  {fill: {type: pdb_cypher}, live: {type: pdb_cypher}}
       # Not built yet (issue #8); turns green when vfb-region-connectivity publishes it.
       n2r:  {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_catmaid-fafb.owl.gz'}}
-      types:   {fill: {type: typing}, live: {type: typing}}
+      # CATMAID annotations are sparser and typed as far as they allow, so any
+      # typing counts as done; the tooltip still gives the share.
+      types:   {fill: {type: typing, min_fraction: 0}, live: {type: typing, min_fraction: 0}}
       retired: {fill: {type: retired}, live: {type: retired}}
 
   - id: l1em
@@ -271,5 +273,7 @@ connectomes:
       n2n:  {fill: {type: pdb_cypher}, live: {type: pdb_cypher}}
       # Not built yet (issue #15).
       n2r:  {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_catmaid-l1em.owl.gz'}}
-      types:   {fill: {type: typing}, live: {type: typing}}
+      # CATMAID annotations are sparser and typed as far as they allow, so any
+      # typing counts as done; the tooltip still gives the share.
+      types:   {fill: {type: typing, min_fraction: 0}, live: {type: typing, min_fraction: 0}}
       retired: {fill: {type: retired}, live: {type: retired}}
