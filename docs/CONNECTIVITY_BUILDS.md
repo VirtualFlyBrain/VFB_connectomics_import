@@ -40,7 +40,7 @@ step until it moves to `.owl` output.
 | `connectome_flywire_fafb.owl` | `flywire` | `flywire783` | Zenodo 10676866 `proofread_connections_783.feather`, summed per pair (default; `--source cave` for CAVE) | ~1.5 min |
 | `connectome_malecns_n2n.owl` | `neuprint` | `male-cns_v1_0` | `--connectivity-file` flat connectome `connectome-weights-male-cns-v1.0-minconf-0.5.feather` (`gs://flyem-male-cns/v1.0/connectome-data/flat-connectome/`) | ~3 min |
 | `connectome_jrc_ol.owl` | `neuprint` | `neuprint_JRC_OpticLobe_v1_0_1` | `--connectivity-file` flat connectome `connectome-weights-2023-10-31-27a052-minconf-0.5-ol.feather` (`gs://flyem-optic-lobe/v1.0/optic-lobe-v1.0.1-flat-connectome/`) | ~1 min |
-| `connectome_manc.owl` | `neuprint` | `neuprint_JRC_Manc_1_2_1` | neuprint `ConnectsTo` weights, queried per batch of source bodies (default) | ~1.7 min |
+| `connectome_manc.owl` | `neuprint` | `neuprint_JRC_Manc_1_2_3` | neuprint `ConnectsTo` weights, queried per batch of source bodies (default) | ~1.7 min |
 | `connectome_hemibrain.owl` | `neuprint` | `neuprint_JRC_Hemibrain_1point2point1` | neuprint `ConnectsTo` weights (default) | ~1 min |
 | `L1EM_CATMAID_import.owl` | `catmaid` | `catmaid_l1em` | VFB CATMAID server (live; built by the release pipeline) | ~10 s |
 | `FAFB_CATMAID_import.owl` | `catmaid` | `catmaid_fafb` | VFB CATMAID server (live; built by the release pipeline) | ~10 s |
@@ -74,3 +74,10 @@ Edges compared as (source, target, weight) between VFB individuals.
 So the rebuilds change nothing except where the live file was wrong (FlyWire's 7
 edges), out of date (BANC v626, hemibrain v1.1), or cut differently (hemibrain at
 >= 1).
+
+## MANC v1.2.3, 2026-12-01
+
+Rebuilt with `--site neuprint_JRC_Manc_1_2_3` after the KB moved MANC to v1.2.3
+(`neuprint_JRC_Manc_1_2_1 -term_replaced_by-> neuprint_JRC_Manc_1_2_3`). Against the
+v1.2.1 build: kept 3,105,275 edges, re-weighted 0, added 0, removed 0 (23,617
+individuals). Only the header's recorded release changed.
