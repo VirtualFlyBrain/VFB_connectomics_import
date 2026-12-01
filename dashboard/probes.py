@@ -193,6 +193,9 @@ def _urlopen(req):
     allowed to fail, and the calling probe degrades to "unknown" — which is
     exactly what it already does when the token is missing entirely.
     """
+    if not req.has_header("User-agent"):
+        # The VFB data server answers 403 to urllib's default User-Agent.
+        req.add_header("User-agent", "vfb-connectome-dashboard")
     try:
         return urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT, context=_SSL_CTX)
     except urllib.error.URLError as e:
@@ -889,6 +892,173 @@ def resolve_target(ctx, connectome):
 
 
 # --------------------------------------------------------------------------- #
+# KB / PDB count probes for the curation stages
+#
+# Each takes `store: kb` (default — where curation lands first) or `store: pdb`,
+# and can also be the cell's `live:` probe, which runs it against PDB.
+# --------------------------------------------------------------------------- #
+def _pct(a, b):
+    return "%.1f%%" % (100.0 * a / b) if b else "n/a"
+
+
+def _first_url(v):
+    """in_register_with file properties come back as single-element lists."""
+    if isinstance(v, (list, tuple)):
+        v = v[0] if v else None
+    return v if isinstance(v, str) and v.startswith("http") else None
+
+
+def _url_exists(url):
+    req = urllib.request.Request(url, method="HEAD")
+    try:
+        with _urlopen(req) as r:
+            return 200 <= r.status < 400
+    except urllib.error.HTTPError:
+        return False
+
+
+_IMAGES_Q = ("MATCH (:Site {short_form:$sf})<-[:database_cross_reference]-(n:Individual) "
+             "WHERE NOT n:Deprecated "
+             "OPTIONAL MATCH (n)<-[:depicts]-()-[r:in_register_with]->() "
+             "WITH n, max(CASE WHEN r.swc IS NOT NULL OR r.obj IS NOT NULL "
+             "THEN 1 ELSE 0 END) AS img "
+             "RETURN count(n), sum(img)")
+_IMAGE_SAMPLE_Q = ("MATCH (:Site {short_form:$sf})<-[:database_cross_reference]-(n:Individual) "
+                   "WHERE NOT n:Deprecated WITH n ORDER BY rand() LIMIT 200 "
+                   "MATCH (n)<-[:depicts]-()-[r:in_register_with]->() "
+                   "WHERE r.swc IS NOT NULL OR r.obj IS NOT NULL "
+                   "RETURN r.obj, r.swc LIMIT $k")
+
+
+def probe_images(cfg, ctx, connectome, stage_id=None):
+    """Skeletons / meshes: share of the Site's neurons with a registered swc or obj,
+    plus a HEAD check of a random sample of those files on the data server.
+
+      no neurons, or none imaged                -> not_started
+      >= min_fraction imaged and samples served -> done
+      otherwise                                 -> in_progress
+    """
+    store = cfg.get("store", "kb")
+    sf = _store_site(connectome, store)
+    n, img = _cypher(ctx, store, _IMAGES_Q, {"sf": sf})[0]
+    where = store.upper()
+    if not n:
+        return "not_started", "no neurons for Site %s in %s" % (sf, where)
+    if not img:
+        return "not_started", "none of %d neurons has a skeleton or mesh in %s" % (n, where)
+    detail = "%d of %d neurons imaged in %s (%s)" % (img, n, where, _pct(img, n))
+    k = int(cfg.get("sample", 5))
+    missing = []
+    for obj, swc in _cypher(ctx, store, _IMAGE_SAMPLE_Q, {"sf": sf, "k": k}):
+        url = _first_url(obj) or _first_url(swc)
+        if url and not _url_exists(url):
+            missing.append(url)
+    if missing:
+        return "in_progress", "%s; %d of %d sampled files missing on the data server, e.g. %s" % (
+            detail, len(missing), k, missing[0])
+    if img / n < float(cfg.get("min_fraction", 0.99)):
+        return "in_progress", detail
+    return "done", "%s; %d sampled files served" % (detail, k)
+
+
+_ROI_Q = ("MATCH (:DataSet {short_form:$ds})<-[:has_source]-(i:Individual) "
+          "WHERE NOT i:Deprecated "
+          "OPTIONAL MATCH (i)<-[:depicts]-()-[r:in_register_with]->() "
+          "WITH i, max(CASE WHEN r IS NULL THEN 0 ELSE 1 END) AS img, "
+          "max(CASE WHEN r.index IS NULL THEN 0 ELSE 1 END) AS painted "
+          "RETURN count(i), sum(img), sum(painted)")
+
+
+def _roi_counts(cfg, ctx, connectome):
+    ds = cfg.get("dataset") or connectome.get("roi_dataset")
+    if not ds:
+        raise StoreUnavailable("no roi_dataset in manifest")
+    store = cfg.get("store", "kb")
+    n, img, painted = _cypher(ctx, store, _ROI_Q, {"ds": ds})[0]
+    return ds, store.upper(), n or 0, img or 0, painted or 0
+
+
+def probe_rois(cfg, ctx, connectome, stage_id=None):
+    """ROIs loaded: individuals in the connectome's ROI DataSet (e.g. Berg2025aroi)."""
+    ds, where, n, img, _ = _roi_counts(cfg, ctx, connectome)
+    if not n:
+        return "not_started", "no ROI individuals in DataSet %s in %s" % (ds, where)
+    return "done", "%d ROIs in %s (%s), %d with images" % (n, ds, where, img)
+
+
+def probe_painted_domains(cfg, ctx, connectome, stage_id=None):
+    """Painted domains: ROIs painted into the template's domain stack, i.e. whose
+    in_register_with edge carries a domain `index`."""
+    ds, where, n, _, painted = _roi_counts(cfg, ctx, connectome)
+    if not n:
+        return "not_started", "no ROI individuals in DataSet %s in %s" % (ds, where)
+    if not painted:
+        return "not_started", "%d ROIs in %s (%s), none painted as template domains" % (
+            n, ds, where)
+    return "done", "%d of %d ROIs in %s painted as template domains (%s)" % (
+        painted, n, ds, where)
+
+
+# Generic classes every neuron gets before typing.
+_GENERIC_NEURON_CLASSES = ["FBbt_00005106", "FBbt_00047095", "FBbt_00001446"]
+_TYPING_Q = ("MATCH (:Site {short_form:$sf})<-[:database_cross_reference]-(n:Individual) "
+             "WHERE NOT n:Deprecated "
+             "OPTIONAL MATCH (n)-[:INSTANCEOF]->(c:Class) WHERE NOT c.short_form IN $generic "
+             "WITH n, count(c) AS k "
+             "RETURN count(n), sum(CASE WHEN k > 0 THEN 1 ELSE 0 END)")
+
+
+def probe_typing(cfg, ctx, connectome, stage_id=None):
+    """FBbt annotations: share of the Site's neurons typed beyond neuron /
+    adult neuron / larval neuron (the connectome-curation records)."""
+    store = cfg.get("store", "kb")
+    sf = _store_site(connectome, store)
+    n, typed = _cypher(ctx, store, _TYPING_Q,
+                       {"sf": sf, "generic": cfg.get("generic", _GENERIC_NEURON_CLASSES)})[0]
+    where = store.upper()
+    if not n:
+        return "not_started", "no neurons for Site %s in %s" % (sf, where)
+    detail = "%d of %d neurons have an FBbt type in %s (%s)" % (typed, n, where, _pct(typed, n))
+    if not typed:
+        return "not_started", detail
+    if typed / n < float(cfg.get("min_fraction", 0.9)):
+        return "in_progress", detail
+    return "done", detail
+
+
+_RETIRED_Q = ("MATCH (t:Site {short_form:$sf}) "
+              "MATCH (old:Site)-[:term_replaced_by*1..8]->(t) "
+              "OPTIONAL MATCH (old)<-[:database_cross_reference]-(n:Individual) "
+              "WHERE NOT (n)-[:database_cross_reference]->(t) "
+              "RETURN old.short_form, 'Deprecated' IN labels(old), count(n), "
+              "sum(CASE WHEN n:Deprecated THEN 1 ELSE 0 END)")
+
+
+def probe_retired(cfg, ctx, connectome, stage_id=None):
+    """Old version retired: every earlier Site (term_replaced_by -> current) has
+    had its dropped neurons (on the old Site, not the current one) deprecated.
+
+      no earlier Site                       -> done ("nothing to retire")
+      every dropped neuron deprecated       -> done
+      some dropped neurons not deprecated   -> in_progress
+    """
+    store = cfg.get("store", "kb")
+    sf = _store_site(connectome, store)
+    rows = _cypher(ctx, store, _RETIRED_Q, {"sf": sf})
+    if not rows:
+        return "done", "no earlier release of Site %s in %s, nothing to retire" % (
+            sf, store.upper())
+    parts, outstanding = [], 0
+    for old, old_dep, dropped, dep in rows:
+        left = dropped - dep
+        outstanding += left
+        parts.append("%s: %d of %d dropped neurons deprecated%s" % (
+            old, dep, dropped, "" if old_dep else ", Site not marked Deprecated"))
+    detail = "; ".join(parts) + " (%s)" % store.upper()
+    return ("in_progress" if outstanding else "done"), detail
+
+
+# --------------------------------------------------------------------------- #
 # dispatch
 # --------------------------------------------------------------------------- #
 _FILL = {
@@ -902,7 +1072,15 @@ _FILL = {
     "pdb_dataset": probe_pdb_dataset,
     "kb_dataset": probe_kb_dataset,
     "kb_cypher": probe_kb_exists,
+    "images": probe_images,
+    "rois": probe_rois,
+    "painted_domains": probe_painted_domains,
+    "typing": probe_typing,
+    "retired": probe_retired,
 }
+
+# Fill probes that can also be a cell's live probe, run against PDB.
+_STORE_PROBES = ("images", "rois", "painted_domains", "typing", "retired")
 
 
 def run_fill(cfg, ctx, connectome, stage_id):
@@ -915,6 +1093,8 @@ def run_fill(cfg, ctx, connectome, stage_id):
         return "unknown", "unknown probe type: %s" % cfg.get("type")
     try:
         state, detail = fn(cfg, ctx, connectome, stage_id)
+    except StoreUnavailable as e:
+        return "unknown", _scrub(str(e))
     except Exception as e:                # noqa: BLE001
         return "unknown", _scrub("probe error: %s" % e)
     return state, _scrub(detail)
@@ -940,6 +1120,10 @@ def run_update(cfg, ctx, connectome):
 
 
 def run_live(cfg, ctx, connectome, stage_id):
+    if cfg and cfg.get("type") in _STORE_PROBES:
+        state, detail = run_fill(dict(cfg, store="pdb"), ctx, connectome, stage_id)
+        live = {"done": True, "unknown": None}.get(state, False)
+        return live, "live: " + detail
     if not cfg or cfg.get("type") != "pdb_cypher":
         return None, ""
     try:

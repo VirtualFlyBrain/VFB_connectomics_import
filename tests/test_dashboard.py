@@ -71,3 +71,60 @@ def test_version_from_site_label():
     assert probes.version_from_label("Neuprint web interface - MANC:v1.2.3") == "1.2.3"
     assert probes.version_from_label("BANC web interface v888") == "888"
     assert probes.version_from_label("VFB CATMAID L1 CNS") is None
+
+
+def _fake_cypher(monkeypatch, answers):
+    """answers: list of row-lists returned by successive _cypher calls."""
+    calls = iter(answers)
+    monkeypatch.setattr(probes, "_cypher", lambda *a, **k: next(calls))
+
+
+def test_images_states(monkeypatch):
+    c = {"vfb_site": "S"}
+    monkeypatch.setattr(probes, "_url_exists", lambda url: True)
+    _fake_cypher(monkeypatch, [[[100, 0]]])
+    assert probes.probe_images({}, {}, c)[0] == "not_started"
+    _fake_cypher(monkeypatch, [[[100, 100]], [[["http://x/volume_man.obj"], None]]])
+    assert probes.probe_images({"sample": 1}, {}, c)[0] == "done"
+    _fake_cypher(monkeypatch, [[[100, 50]], []])
+    assert probes.probe_images({}, {}, c)[0] == "in_progress"
+    monkeypatch.setattr(probes, "_url_exists", lambda url: False)
+    _fake_cypher(monkeypatch, [[[100, 100]], [[None, ["http://x/volume.swc"]]]])
+    state, detail = probes.probe_images({"sample": 1}, {}, c)
+    assert state == "in_progress" and "missing on the data server" in detail
+
+
+def test_typing_and_rois(monkeypatch):
+    c = {"vfb_site": "S", "roi_dataset": "Xroi"}
+    _fake_cypher(monkeypatch, [[[100, 95]]])
+    assert probes.probe_typing({}, {}, c)[0] == "done"
+    _fake_cypher(monkeypatch, [[[100, 60]]])
+    assert probes.probe_typing({}, {}, c)[0] == "in_progress"
+    _fake_cypher(monkeypatch, [[[10, 10, 0]]])
+    assert probes.probe_rois({}, {}, c)[0] == "done"
+    _fake_cypher(monkeypatch, [[[10, 10, 0]]])
+    assert probes.probe_painted_domains({}, {}, c)[0] == "not_started"
+    assert probes.run_fill({"type": "rois"}, {}, {"vfb_site": "S"}, "rois") == (
+        "unknown", "no roi_dataset in manifest")
+
+
+def test_retired(monkeypatch):
+    c = {"vfb_site": "S2"}
+    _fake_cypher(monkeypatch, [[]])
+    assert probes.probe_retired({}, {}, c)[0] == "done"
+    _fake_cypher(monkeypatch, [[["S1", True, 10, 10]]])
+    assert probes.probe_retired({}, {}, c)[0] == "done"
+    _fake_cypher(monkeypatch, [[["S1", False, 10, 9]]])
+    state, detail = probes.probe_retired({}, {}, c)
+    assert state == "in_progress" and "not marked Deprecated" in detail
+
+
+def test_store_probe_as_live_probe_runs_against_pdb(monkeypatch):
+    seen = []
+
+    def fake(ctx, store, q, params=None):
+        seen.append(store)
+        return [[10, 10]]
+    monkeypatch.setattr(probes, "_cypher", fake)
+    live, detail = probes.run_live({"type": "typing"}, {}, {"vfb_site": "S"}, "types")
+    assert live is True and seen == ["pdb"] and detail.startswith("live: ")
