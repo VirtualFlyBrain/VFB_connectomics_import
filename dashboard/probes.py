@@ -18,6 +18,7 @@ An update probe returns (needs_update, detail):
 
 import base64
 import glob
+import gzip
 import json
 import os
 import re
@@ -25,6 +26,7 @@ import ssl
 import urllib.parse
 import urllib.request
 import urllib.error
+import zlib
 
 FILL_STATES = ("done", "needs_update", "in_progress", "not_started", "unknown")
 
@@ -311,34 +313,116 @@ def _same_site(a, b):
     return bool(a) and norm(a) == norm(b)
 
 
-def probe_owl_header(cfg, ctx, connectome=None, stage_id=None):
-    """Fill probe: the newest matching OWL on the data server, judged by the
-    release its header records against the connectome's target Site:
+def _version_info(text):
+    """owl:versionInfo from an RDF/XML header (vfb-region-connectivity), else None."""
+    m = re.search(r"<owl:versionInfo[^>]*>\s*([^<]+?)\s*<", text)
+    return m.group(1) if m else None
 
-      stamped with the target Site   -> done
-      stamped with another Site      -> needs_update (built from an older release)
-      no version IRI in the header   -> needs_update ("release not recorded")
+
+def _rdf_dc_source(text):
+    m = re.search(r"<dcterms:source[^>]*>\s*([^<]+?)\s*<", text)
+    return m.group(1) if m else None
+
+
+def _get_bytes(url, headers=None):
+    req = urllib.request.Request(url, headers=headers or {})
+    with _urlopen(req) as r:
+        return r.read(_OWL_HEAD_BYTES)
+
+
+def _gunzip_head(data):
+    """Decompress the start of a gzip stream; a truncated tail is expected."""
+    return zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(data)
+
+
+def _owl_head(cfg, ctx):
+    """(header text, where) for the file a cell names, or (None, (state, detail)).
+
+    Three sources, by key:
+      path:  a file in this repo (the release pipeline loads data_owl/*.owl.gz
+             from main, so the checkout IS what the next release loads)
+      url:   a remote file, e.g. vfb-region-connectivity on GitHub; only the
+             first 64 kB is fetched (Range), gzip decoded as far as it goes
+      match: the newest matching file on the VFB data server
     """
+    if cfg.get("path"):
+        rel = cfg["path"]
+        full = os.path.join(ctx["repo_root"], rel)
+        if not os.path.exists(full):
+            return None, ("not_started", "no %s in repo" % rel)
+        opener = gzip.open if full.endswith(".gz") else open
+        with opener(full, "rb") as f:
+            raw = f.read(_OWL_HEAD_BYTES)
+        return raw.decode("utf-8", "replace"), "repo: " + rel
+    if cfg.get("url"):
+        url = cfg["url"]
+        try:
+            raw = _get_bytes(url, headers={"Range": "bytes=0-%d" % (_OWL_HEAD_BYTES - 1)})
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None, ("not_started", "not published: %s" % url)
+            return None, ("unknown", "could not read %s: %s" % (url, e))
+        except Exception as e:            # noqa: BLE001 — degrade, never raise
+            return None, ("unknown", "could not read %s: %s" % (url, e))
+        if url.endswith(".gz"):
+            try:
+                raw = _gunzip_head(raw)
+            except zlib.error as e:
+                return None, ("unknown", "%s is not gzip: %s" % (url, e))
+        return raw.decode("utf-8", "replace"), url.rsplit("/", 1)[-1]
     hit, failed = _owl_index_hit(cfg, ctx)
     if failed:
-        return failed
+        return None, failed
     name, date, size = hit
-    uploaded = "uploaded: %s (%s, %.0f MB)" % (name, date, size / 1e6)
+    where = "data server: %s (%s, %.0f MB)" % (name, date, size / 1e6)
     try:
         head = _get(ctx["owl_index_url"] + name,
                     headers={"Range": "bytes=0-%d" % (_OWL_HEAD_BYTES - 1)})
-    except Exception as e:                # noqa: BLE001 — degrade, never raise
-        return "unknown", "%s; could not read its header: %s" % (uploaded, e)
+    except Exception as e:                # noqa: BLE001
+        return None, ("unknown", "%s; could not read its header: %s" % (where, e))
+    return head, where
+
+
+def judge_owl_head(head, connectome):
+    """(state, detail) for an OWL header against the connectome's target release.
+
+    The release is read from the file itself, in this order:
+      version IRI .../<Site>_import.owl (connectivity builds in this repo)
+          -> compared with the target Site (kb_site / vfb_site)
+      owl:versionInfo (vfb-region-connectivity)
+          -> compared with the target version
+    Matching -> done; another release -> needs_update; nothing recorded ->
+    needs_update ("release not recorded in the file").
+    """
+    target = connectome.get("kb_site") or connectome.get("vfb_site")
     site = site_from_owl_header(head)
-    targets = [connectome.get("kb_site"), connectome.get("vfb_site")]
-    if site is None:
-        return "needs_update", "%s; release not recorded in the file" % uploaded
-    source = _dc_source_from_owl_header(head)
-    built = "built from Site %s%s" % (site, " — " + source if source else "")
-    if any(_same_site(site, t) for t in targets if t):
-        return "done", "%s; %s" % (uploaded, built)
-    return "needs_update", "%s; %s, target is %s" % (
-        uploaded, built, connectome.get("kb_site") or connectome.get("vfb_site"))
+    if site:
+        source = _dc_source_from_owl_header(head)
+        built = "built from " + (source if source and site in source else "Site " + site)
+        if any(_same_site(site, t) for t in
+               (connectome.get("kb_site"), connectome.get("vfb_site")) if t):
+            return "done", built
+        return "needs_update", "%s; current Site is %s" % (built, target)
+    vi = _version_info(head)
+    if vi:
+        source = _rdf_dc_source(head)
+        built = "built from %s" % (source or "version " + vi)
+        want = connectome.get("version")
+        if not want:
+            return "unknown", "%s; no target version to compare with" % built
+        if _parse_version(vi) == _parse_version(want):
+            return "done", built
+        return "needs_update", "%s; current version is %s (Site %s)" % (built, want, target)
+    return "needs_update", "release not recorded in the file"
+
+
+def probe_owl_file(cfg, ctx, connectome=None, stage_id=None):
+    """Fill probe: which release a built OWL is from, judged against the target."""
+    head, where = _owl_head(cfg, ctx)
+    if head is None:
+        return where                       # (state, detail) of the failure
+    state, detail = judge_owl_head(head, connectome)
+    return state, "%s; %s" % (where, detail)
 
 
 # --------------------------------------------------------------------------- #
@@ -691,11 +775,126 @@ def probe_kb_dataset(cfg, ctx, connectome, stage_id=None):
 
 
 # --------------------------------------------------------------------------- #
+# shared Cypher helper
+# --------------------------------------------------------------------------- #
+class StoreUnavailable(Exception):
+    """The store can't be queried (no credentials / no URL configured)."""
+
+
+def _cypher(ctx, store, query, params=None):
+    """Rows of one read-only statement against 'kb' or 'pdb'. Raises on failure."""
+    if store == "kb":
+        headers = kb_auth_header()
+        if not headers:
+            raise StoreUnavailable("KB_USER / KB_PASSWORD not set — cannot check the KB")
+        url = ctx.get("kb_tx_url")
+    else:
+        headers, url = None, ctx.get("pdb_tx_url")
+    if not url:
+        raise StoreUnavailable("no %s_tx_url configured in manifest meta" % store)
+    stmt = {"statement": query}
+    if params:
+        stmt["parameters"] = params
+    res = _post_json(url, {"statements": [stmt]}, headers=headers)
+    if res.get("errors"):
+        raise RuntimeError("%s query error: %s" % (store.upper(), res["errors"]))
+    return [r.get("row") for r in (res["results"][0].get("data") or [])]
+
+
+def _store_site(connectome, store):
+    """The connectome's Site short_form as spelt in that store."""
+    if store == "kb":
+        return connectome.get("kb_site") or connectome.get("vfb_site")
+    return connectome.get("vfb_site")
+
+
+# --------------------------------------------------------------------------- #
+# target resolution — which Site is current for each connectome?
+# --------------------------------------------------------------------------- #
+# The manifest names A Site for each connectome; that is only an anchor. Each
+# release is a new Site, linked from the old one by term_replaced_by, so the
+# current target is the end of that chain. Following it at build time means a
+# version bump (MANC 1.2.1 -> 1.2.3) needs no manifest edit.
+_TARGET_Q = ("MATCH (s:Site) WHERE s.short_form IN $sfs "
+             "MATCH (s)-[:term_replaced_by*0..8]->(t:Site) "
+             "WHERE NOT (t)-[:term_replaced_by]->(:Site) "
+             "RETURN DISTINCT t.short_form, t.label")
+_PDB_SITES_Q = "MATCH (s:Site) RETURN s.short_form"
+_pdb_sites_cache = {}
+
+
+def _norm_site(sf):
+    return (sf or "").lower().replace("-", "_")
+
+
+def version_from_label(label):
+    """'Neuprint web interface - MANC:v1.2.3' -> '1.2.3'; 'BANC ... v888' -> '888'."""
+    m = re.search(r"v(\d+(?:\.\d+)*)\s*$", label or "")
+    return m.group(1) if m else None
+
+
+def _pdb_spelling(ctx, sf):
+    """PDB's spelling of a KB short_form (male-cns_v1_0 -> male_cns_v1_0), or None."""
+    if "map" not in _pdb_sites_cache:
+        _pdb_sites_cache["map"] = {_norm_site(r[0]): r[0]
+                                   for r in _cypher(ctx, "pdb", _PDB_SITES_Q)}
+    return _pdb_sites_cache["map"].get(_norm_site(sf))
+
+
+def resolve_target(ctx, connectome):
+    """Return (connectome with the current Site filled in, note).
+
+    Asks the KB first (where a new release is curated), then PDB. When the chain
+    moves past the manifest's Site, manifest dataset names are dropped: they
+    belong to the older release. On any failure the manifest values stand.
+    """
+    c = dict(connectome)
+    anchors = [x for x in (c.get("kb_site"), c.get("vfb_site")) if x]
+    if not anchors:
+        return c, ""
+    for store in ("kb", "pdb"):
+        try:
+            rows = _cypher(ctx, store, _TARGET_Q, {"sfs": anchors})
+        except StoreUnavailable:
+            continue
+        except Exception as e:            # noqa: BLE001
+            return c, _scrub("could not resolve the current Site in %s: %s"
+                             % (store.upper(), e))
+        if len(rows) != 1:
+            if rows:
+                return c, ("%s has %d candidate current Sites (%s); using the manifest"
+                           % (store.upper(), len(rows), ", ".join(r[0] for r in rows)))
+            continue
+        sf, label = rows[0]
+        version = version_from_label(label)
+        moved = not any(_same_site(sf, a) for a in anchors)
+        try:
+            pdb_sf = _pdb_spelling(ctx, sf)
+        except Exception:                 # noqa: BLE001
+            pdb_sf = None
+        # From PDB, sf is PDB's spelling; the KB probes' fallback normalises it.
+        c["kb_site"] = sf if (store == "kb" or moved) else c.get("kb_site") or sf
+        c["vfb_site"] = pdb_sf or sf
+        if version:
+            c["version"] = version
+        note = "current Site %s (from %s)" % (sf, store.upper())
+        if moved:
+            for k in ("vfb_dataset", "kb_dataset"):
+                c.pop(k, None)
+            note += "; manifest names %s, superseded via term_replaced_by" % anchors[0]
+        if not pdb_sf:
+            note += "; not in PDB yet"
+        return c, note
+    return c, "current Site not resolved (no store reachable); using the manifest"
+
+
+# --------------------------------------------------------------------------- #
 # dispatch
 # --------------------------------------------------------------------------- #
 _FILL = {
     "owl_index": probe_owl_index,
-    "owl_header": probe_owl_header,
+    "owl_header": probe_owl_file,      # old name, kept for manifests that use it
+    "owl_file": probe_owl_file,
     "repo_glob": probe_repo_glob,
     "jenkins": probe_jenkins,
     "manual": probe_manual,

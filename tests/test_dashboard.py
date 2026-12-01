@@ -23,3 +23,51 @@ def test_long_secret_and_basic_token_are_replaced(monkeypatch):
     token = probes.kb_auth_header()["Authorization"].split()[1]
     out = probes._scrub("pw a-long-enough-password hdr %s" % token)
     assert "a-long-enough-password" not in out and token not in out
+
+
+OFN = ("Ontology(<http://virtualflybrain.org/data/VFB/OWL/connectome_manc.owl>\n"
+       "<http://virtualflybrain.org/data/VFB/OWL/neuprint_JRC_Manc_1_2_1_import.owl>\n"
+       'Annotation(<http://purl.org/dc/terms/source> "manc:v1.2.1 (Site neuprint_JRC_Manc_1_2_1)")\n')
+RDF = ('<owl:Ontology rdf:about="http://virtualflybrain.org/data/VFB/OWL/region_connectivity_manc.owl">\n'
+       "<dcterms:source>manc:v1.2.1</dcterms:source>\n<owl:versionInfo>v1.2.1</owl:versionInfo>\n")
+MANC_121 = {"vfb_site": "neuprint_JRC_Manc_1_2_1", "version": "1.2.1"}
+MANC_123 = {"kb_site": "neuprint_JRC_Manc_1_2_3", "vfb_site": "neuprint_JRC_Manc_1_2_3",
+            "version": "1.2.3"}
+
+
+def test_judge_ofn_header_by_site():
+    assert probes.judge_owl_head(OFN, MANC_121)[0] == "done"
+    state, detail = probes.judge_owl_head(OFN, MANC_123)
+    assert state == "needs_update" and "neuprint_JRC_Manc_1_2_3" in detail
+
+
+def test_judge_rdf_header_by_version_info():
+    assert probes.judge_owl_head(RDF, MANC_121)[0] == "done"
+    assert probes.judge_owl_head(RDF, MANC_123)[0] == "needs_update"
+    assert probes.judge_owl_head(RDF, {"vfb_site": "x"})[0] == "unknown"
+
+
+def test_judge_unstamped_header():
+    assert probes.judge_owl_head("Ontology(<http://x/y.owl>\n", MANC_121) == (
+        "needs_update", "release not recorded in the file")
+
+
+def test_gzip_head_decodes_a_truncated_stream():
+    import gzip
+    data = gzip.compress((RDF + "x" * 200000).encode())
+    assert probes._gunzip_head(data[:2000]).decode().startswith("<owl:Ontology")
+
+
+def test_repo_file_head(tmp_path):
+    import gzip
+    (tmp_path / "c.owl.gz").write_bytes(gzip.compress(OFN.encode()))
+    ctx = {"repo_root": str(tmp_path)}
+    state, detail = probes.probe_owl_file({"path": "c.owl.gz"}, ctx, MANC_123)
+    assert state == "needs_update" and detail.startswith("repo: c.owl.gz")
+    assert probes.probe_owl_file({"path": "none.owl.gz"}, ctx, MANC_123)[0] == "not_started"
+
+
+def test_version_from_site_label():
+    assert probes.version_from_label("Neuprint web interface - MANC:v1.2.3") == "1.2.3"
+    assert probes.version_from_label("BANC web interface v888") == "888"
+    assert probes.version_from_label("VFB CATMAID L1 CNS") is None

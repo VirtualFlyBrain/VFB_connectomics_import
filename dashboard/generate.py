@@ -66,7 +66,8 @@ def build_context(meta):
     return {
         "owl_index_url": meta.get("owl_index_url"),
         "pdb_tx_url": meta.get("pdb_tx_url"),
-        "kb_tx_url": meta.get("kb_tx_url"),
+        # KB_TX_URL lets a local run use another KB endpoint (e.g. kbw on the VPN).
+        "kb_tx_url": os.environ.get("KB_TX_URL") or meta.get("kb_tx_url"),
         "jenkins_base": meta.get("jenkins_base"),
         "repo_root": repo_root,
     }
@@ -77,6 +78,10 @@ def evaluate(manifest, ctx):
     stage_ids = [s["id"] for s in manifest["stages"]]
     rows = []
     for c in manifest["connectomes"]:
+        if not c.get("pin_site"):
+            c, target_note = probes.resolve_target(ctx, c)
+        else:
+            target_note = "Site pinned in manifest"
         cells = {}
         for sid in stage_ids:
             spec = (c.get("stages") or {}).get(sid) or {}
@@ -91,7 +96,7 @@ def evaluate(manifest, ctx):
                 "detail": detail + (("  |  " + ldet) if ldet else ""),
                 "live": live,
             }
-        rows.append({"c": c, "cells": cells})
+        rows.append({"c": c, "cells": cells, "target_note": target_note})
     return rows, stage_ids
 
 
@@ -170,8 +175,9 @@ def render_html(manifest, rows, stage_ids, when):
         body.append(
             '<tr class="row" data-attention="%d">'
             '<td class="name">%s%s</td>'
-            '<td class="meta">%s</td>%s<td class="meta">%s</td></tr>'
+            '<td class="meta" title="%s">%s</td>%s<td class="meta">%s</td></tr>'
             % (1 if attention else 0, name, issue,
+               html.escape(r.get("target_note") or "", quote=True),
                html.escape(str(c.get("version") or "—")), cells,
                html.escape("@" + c["owner"] if c.get("owner") else "—")))
 
