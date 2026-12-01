@@ -18,7 +18,6 @@
 #   images           - share of the Site's neurons with a skeleton/mesh, plus a
 #                      HEAD check of a sample of those files on the data server
 #   rois             - individuals in the connectome's ROI DataSet (roi_dataset)
-#   painted_domains  - those ROIs painted as template domains (domain index set)
 #   typing           - share of neurons with an FBbt type beyond neuron /
 #                      adult neuron / larval neuron
 #   retired          - neurons dropped since an earlier Site are all deprecated
@@ -30,7 +29,7 @@
 #   kb_dataset       - this version's Site/DataSet record CURATED in the KB?
 #   owl_index, repo_glob, jenkins, manual - older probes, unused here (manual
 #                      WILL drift — avoid)
-# The five KB probes (images ... retired) take store: kb (default) or pdb, and as
+# The four KB probes (images, rois, typing, retired) take store: kb (default) or pdb, and as
 # a `live:` probe they run against PDB.
 #
 # The Site given for each connectome is an ANCHOR: at build time the generator
@@ -73,7 +72,6 @@ stages:
   - {id: neurons, label: "Neurons loaded"}
   - {id: skel,    label: "Skeletons / Meshes"}
   - {id: rois,    label: "ROIs loaded"}
-  - {id: domains, label: "Painted domains"}      # 3D neuropil region meshes / L-R domain individuals (issue #10)
   - {id: n2n,     label: "Connectivity n→n"}
   - {id: n2r,     label: "Connectivity n→r"}
   - {id: types,   label: "FBbt annotations done"}
@@ -106,7 +104,6 @@ connectomes:
       neurons: {fill: {type: kb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
-      domains: {fill: {type: painted_domains}, live: {type: painted_domains}}
       n2n:
         fill:   {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_malecns_n2n.owl.gz}
         update: {type: neuprint_upstream}
@@ -129,7 +126,6 @@ connectomes:
       neurons: {fill: {type: pdb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
-      domains: {fill: {type: painted_domains}, live: {type: painted_domains}}
       n2n:
         fill:   {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_manc.owl.gz}
         update: {type: neuprint_upstream}
@@ -152,7 +148,6 @@ connectomes:
       neurons: {fill: {type: pdb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
-      domains: {fill: {type: painted_domains}, live: {type: painted_domains}}
       n2n:
         fill:   {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_hemibrain.owl.gz}
         update: {type: neuprint_upstream}
@@ -175,7 +170,6 @@ connectomes:
       neurons: {fill: {type: pdb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
-      domains: {fill: {type: painted_domains}, live: {type: painted_domains}}
       n2n:
         fill:   {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_jrc_ol.owl.gz}
         update: {type: neuprint_upstream}
@@ -198,7 +192,6 @@ connectomes:
       neurons: {fill: {type: pdb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
-      domains: {fill: {type: painted_domains}, live: {type: painted_domains}}
       n2n:  {fill: {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_flywire_fafb.owl.gz}, live: {type: pdb_cypher}}
       n2r:  {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_flywire.owl.gz'}, live: {type: pdb_cypher}}
       types:   {fill: {type: typing}, live: {type: typing}}
@@ -224,7 +217,6 @@ connectomes:
       neurons: {fill: {type: kb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
-      domains: {fill: {type: painted_domains}, live: {type: painted_domains}}
       n2n:
         fill:   {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_BANC_n2n.owl.gz}
         update: {type: gcs_versions, bucket: lee-lab_brain-and-nerve-cord-fly-connectome, prefix: 'neuron_connectivity/', pattern: 'v(\d+)'}
@@ -245,7 +237,6 @@ connectomes:
       neurons: {fill: {type: pdb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
-      domains: {fill: {type: painted_domains}, live: {type: painted_domains}}
       # Built from the live CATMAID server by every release (connectome-catmaid), so
       # there is no committed file to read: done = loaded in PDB.
       n2n:  {fill: {type: pdb_cypher}, live: {type: pdb_cypher}}
@@ -269,7 +260,6 @@ connectomes:
       neurons: {fill: {type: pdb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
-      domains: {fill: {type: painted_domains}, live: {type: painted_domains}}
       n2n:  {fill: {type: pdb_cypher}, live: {type: pdb_cypher}}
       # Not built yet (issue #15).
       n2r:  {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_catmaid-l1em.owl.gz'}}

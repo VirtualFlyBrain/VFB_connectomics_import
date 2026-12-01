@@ -968,9 +968,8 @@ def probe_images(cfg, ctx, connectome, stage_id=None):
 _ROI_Q = ("MATCH (:DataSet {short_form:$ds})<-[:has_source]-(i:Individual) "
           "WHERE NOT i:Deprecated "
           "OPTIONAL MATCH (i)<-[:depicts]-()-[r:in_register_with]->() "
-          "WITH i, max(CASE WHEN r IS NULL THEN 0 ELSE 1 END) AS img, "
-          "max(CASE WHEN r.index IS NULL THEN 0 ELSE 1 END) AS painted "
-          "RETURN count(i), sum(img), sum(painted)")
+          "WITH i, max(CASE WHEN r IS NULL THEN 0 ELSE 1 END) AS img "
+          "RETURN count(i), sum(img)")
 
 
 def _roi_counts(cfg, ctx, connectome):
@@ -978,29 +977,16 @@ def _roi_counts(cfg, ctx, connectome):
     if not ds:
         raise NotConfigured("no roi_dataset in manifest")
     store = cfg.get("store", "kb")
-    n, img, painted = _cypher(ctx, store, _ROI_Q, {"ds": ds})[0]
-    return ds, store.upper(), n or 0, img or 0, painted or 0
+    n, img = _cypher(ctx, store, _ROI_Q, {"ds": ds})[0]
+    return ds, store.upper(), n or 0, img or 0
 
 
 def probe_rois(cfg, ctx, connectome, stage_id=None):
     """ROIs loaded: individuals in the connectome's ROI DataSet (e.g. Berg2025aroi)."""
-    ds, where, n, img, _ = _roi_counts(cfg, ctx, connectome)
+    ds, where, n, img = _roi_counts(cfg, ctx, connectome)
     if not n:
         return "not_started", "no ROI individuals in DataSet %s in %s" % (ds, where)
     return "done", "%d ROIs in %s (%s), %d with images" % (n, ds, where, img)
-
-
-def probe_painted_domains(cfg, ctx, connectome, stage_id=None):
-    """Painted domains: ROIs painted into the template's domain stack, i.e. whose
-    in_register_with edge carries a domain `index`."""
-    ds, where, n, _, painted = _roi_counts(cfg, ctx, connectome)
-    if not n:
-        return "not_started", "no ROI individuals in DataSet %s in %s" % (ds, where)
-    if not painted:
-        return "not_started", "%d ROIs in %s (%s), none painted as template domains" % (
-            n, ds, where)
-    return "done", "%d of %d ROIs in %s painted as template domains (%s)" % (
-        painted, n, ds, where)
 
 
 # Generic classes every neuron gets before typing.
@@ -1078,13 +1064,12 @@ _FILL = {
     "kb_cypher": probe_kb_exists,
     "images": probe_images,
     "rois": probe_rois,
-    "painted_domains": probe_painted_domains,
     "typing": probe_typing,
     "retired": probe_retired,
 }
 
 # Fill probes that can also be a cell's live probe, run against PDB.
-_STORE_PROBES = ("images", "rois", "painted_domains", "typing", "retired")
+_STORE_PROBES = ("images", "rois", "typing", "retired")
 
 
 def run_fill(cfg, ctx, connectome, stage_id):

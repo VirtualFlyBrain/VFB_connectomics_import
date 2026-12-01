@@ -100,10 +100,10 @@ def test_typing_and_rois(monkeypatch):
     assert probes.probe_typing({}, {}, c)[0] == "done"
     _fake_cypher(monkeypatch, [[[100, 60]]])
     assert probes.probe_typing({}, {}, c)[0] == "in_progress"
-    _fake_cypher(monkeypatch, [[[10, 10, 0]]])
+    _fake_cypher(monkeypatch, [[[10, 10]]])
     assert probes.probe_rois({}, {}, c)[0] == "done"
-    _fake_cypher(monkeypatch, [[[10, 10, 0]]])
-    assert probes.probe_painted_domains({}, {}, c)[0] == "not_started"
+    _fake_cypher(monkeypatch, [[[0, 0]]])
+    assert probes.probe_rois({}, {}, c)[0] == "not_started"
     assert probes.run_fill({"type": "rois"}, {}, {"vfb_site": "S"}, "rois") == (
         "unknown", "no roi_dataset in manifest")
 

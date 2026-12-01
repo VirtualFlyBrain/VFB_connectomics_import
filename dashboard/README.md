@@ -58,7 +58,6 @@ n2n:
 | `owl_file` | which release a built OWL is from, against the current one | reads the header of a repo file (`path:`), a remote file (`url:`) or the newest data-server match (`match:`). See below. Used for n→n and n→r |
 | `images` | share of the Site's neurons with a registered skeleton or mesh, and a HEAD request for a random sample of 10 of those files on the data server | **Skeletons / Meshes**. Done at ≥ 99% imaged with every sampled file served (`min_fraction`, `sample`) |
 | `rois` | individuals in the connectome's ROI DataSet (`roi_dataset`, e.g. `Berg2025aroi`) | **ROIs loaded** |
-| `painted_domains` | those ROIs whose `in_register_with` edge carries a domain `index`, i.e. painted into the template's domain stack | **Painted domains** |
 | `typing` | share of the Site's neurons with an FBbt type other than neuron / adult neuron / larval neuron (the connectome-curation records) | **FBbt annotations**. Done at ≥ 90% (`min_fraction`) |
 | `retired` | every earlier Site (`term_replaced_by` → current): its neurons that are not on the current Site are all `Deprecated` | **Old version retired**. Done when there is no earlier Site |
 | `neuprint_upstream` | is a newer version available upstream | *update* probe; needs `NEUPRINT_TOKEN` env |
@@ -70,7 +69,7 @@ n2n:
 | `owl_index`, `repo_glob`, `jenkins` | file on the data server / in the repo; Jenkins job state | not used at present |
 | `manual` | a fixed `state:` | last resort — **will drift**, avoid |
 
-`images`, `rois`, `painted_domains`, `typing` and `retired` query the KB by default
+`images`, `rois`, `typing` and `retired` query the KB by default
 (`store: kb`; `store: pdb` to change). Used as a cell's `live:` probe they run the
 same check against PDB. If the KB can't be queried they fall back to PDB, with a note
 (and the run counts it as a check that could not run).
