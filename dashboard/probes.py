@@ -99,6 +99,15 @@ _SECRET_ENV_VARS = ("KB_PASSWORD", "NEUPRINT_TOKEN")
 _USERINFO_RE = re.compile(r"://[^/\s:@]+:[^/\s@]+@")
 
 
+# A secret shorter than this is not replaced in published text. Replacing a short
+# value that also occurs in ordinary text gives it away: a 3-letter password that
+# is also part of the package name turned every repo path on the page into
+# "src/***KB_PASSWORD***_connectomics_import/...", which tells any reader the
+# password. Credentials only travel in headers, so the literal never reaches a
+# probe detail anyway; the base64 Basic token below is long and is still scrubbed.
+_MIN_SCRUB_LEN = 12
+
+
 def _secret_values():
     """Every string that must never be published — including DERIVED forms.
 
@@ -110,7 +119,7 @@ def _secret_values():
     out = []
     for name in _SECRET_ENV_VARS:
         val = os.environ.get(name)
-        if val and len(val) >= 3:
+        if val and len(val) >= _MIN_SCRUB_LEN:
             out.append((val, name))
     user, password = os.environ.get("KB_USER"), os.environ.get("KB_PASSWORD")
     if user and password:
