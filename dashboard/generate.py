@@ -198,7 +198,6 @@ def render_html(manifest, rows, stage_ids, when, iso_when="", failures=()):
 
     head = ["<th></th>", "<th>Version</th>"]
     head += ['<th class="stage">%s</th>' % html.escape(labels[s]) for s in stage_ids]
-    head += ["<th>Owner</th>"]
 
     body = []
     for r in rows:
@@ -220,11 +219,10 @@ def render_html(manifest, rows, stage_ids, when, iso_when="", failures=()):
         body.append(
             '<tr class="row" data-attention="%d">'
             '<td class="name">%s%s</td>'
-            '<td class="meta" title="%s">%s</td>%s<td class="meta">%s</td></tr>'
+            '<td class="meta" title="%s">%s</td>%s</tr>'
             % (1 if attention else 0, name, issue,
                html.escape(r.get("target_note") or "", quote=True),
-               html.escape(str(c.get("version") or "—")), cells,
-               html.escape("@" + c["owner"] if c.get("owner") else "—")))
+               html.escape(str(c.get("version") or "—")), cells))
 
     legend = []
     for state, (colour, _t, _g, _e) in STATE_STYLE.items():
@@ -260,7 +258,7 @@ def _matrix_lines(manifest, rows, stage_ids):
     """The legend + matrix table as markdown lines (shared by STATUS.md and README)."""
     labels = {s["id"]: s["label"] for s in manifest["stages"]}
     out = [LEGEND_MD, ""]
-    header = ["Connectome", "Ver"] + [labels[s] for s in stage_ids] + ["Owner"]
+    header = ["Connectome", "Ver"] + [labels[s] for s in stage_ids]
     out.append("| " + " | ".join(header) + " |")
     out.append("|" + "|".join(["---"] * len(header)) + "|")
     for r in rows:
@@ -274,7 +272,6 @@ def _matrix_lines(manifest, rows, stage_ids):
             elif cell["live"] is False and cell["state"] in ("done", "needs_update"):
                 emoji += "⚪"
             line.append(emoji)
-        line.append("@" + c["owner"] if c.get("owner") else "—")
         out.append("| " + " | ".join(line) + " |")
     return out
 
