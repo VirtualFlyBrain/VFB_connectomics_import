@@ -219,6 +219,36 @@ connectomes:
       types:   {fill: {type: typing}, live: {type: typing}}
       retired: {fill: {type: retired}, live: {type: retired}}
 
+  - id: fanc
+    label: "FANC"
+    provider: gcs
+    # New dataset: the CAVE v1816 automated reconstruction of the Female Adult
+    # Nerve Cord (Azevedo et al. 2024), loaded beside the older manual CATMAID
+    # tracing (DataSet Maniates_Selvin2020, not tracked here). Load design:
+    # Management FANC/v1816/README.md; typing: connectome-curation datasets/fanc.
+    # The load job creates the DataSet, Site and cells in the KB. How the 594,832
+    # edges get in isn't settled; n2n assumes the usual route (an OWL built here
+    # and loaded by the release's connectome-movers step). Nothing in the KB or
+    # PDB yet (checked 2026-12-02).
+    version: "1816"
+    vfb_dataset: FANC1816
+    vfb_site: FANC_v1816
+    # roi_dataset: none planned in the load design; set it once a FANC ROI
+    # DataSet exists, until then the ROIs cell is hatched (no probe).
+    stages:
+      dataset: {fill: {type: kb_dataset}, live: {type: pdb_cypher}}
+      neurons:
+        fill:   {type: kb_cypher, expect: exists}
+        update: {type: gcs_versions, bucket: lee-lab_female-adult-nerve-cord, prefix: 'CAVE/', pattern: 'v(\d+)'}
+        live:   {type: pdb_cypher}
+      # Meshes for 7,149 neurons, nucleus images for the rest (load design)
+      skel:    {fill: {type: images}, live: {type: images}}
+      n2n:     {fill: {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_fanc.owl.gz}, live: {type: pdb_cypher}}
+      n2r:     {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_fanc.owl.gz'}, live: {type: pdb_cypher}}
+      types:   {fill: {type: typing}, live: {type: typing}}
+      # First release of this dataset, so there is no older Site to retire; the
+      # retired probe would report done before anything is loaded, so leave it off.
+
   - id: fafb
     label: "FAFB (CATMAID)"
     provider: catmaid

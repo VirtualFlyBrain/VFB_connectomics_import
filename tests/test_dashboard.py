@@ -139,3 +139,24 @@ def test_failed_checks_picks_out_broken_probes_only():
                        "b": {"detail": "no probe configured for this cell"},
                        "c": {"detail": "no roi_dataset in manifest"}}}]
     assert generate.failed_checks(rows, ["a", "b", "c"]) == ["X / a: PDB unreachable: timed out"]
+
+
+def test_site_not_created_yet_is_not_a_failed_check(monkeypatch):
+    # A new dataset (e.g. FANC before its load) has no Site anywhere yet.
+    import sys
+    sys.path.insert(0, os.path.join(HERE, "..", "dashboard"))
+    import generate
+    monkeypatch.setattr(probes, "_cypher", lambda ctx, store, q, p: [])
+    c, note = probes.resolve_target({}, {"vfb_site": "FANC_v1816"})
+    assert c["vfb_site"] == "FANC_v1816"
+    assert note == "Site FANC_v1816 not in KB or PDB yet; using the manifest"
+    rows = [{"c": {"id": "x", "label": "X"}, "target_note": note, "cells": {}}]
+    assert generate.failed_checks(rows, []) == []
+
+
+def test_unreachable_stores_are_a_failed_check(monkeypatch):
+    def down(ctx, store, q, p):
+        raise probes.StoreUnavailable(store)
+    monkeypatch.setattr(probes, "_cypher", down)
+    _c, note = probes.resolve_target({}, {"vfb_site": "S"})
+    assert "no store reachable" in note

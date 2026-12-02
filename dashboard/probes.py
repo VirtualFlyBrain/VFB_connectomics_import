@@ -859,6 +859,7 @@ def resolve_target(ctx, connectome):
     anchors = [x for x in (c.get("kb_site"), c.get("vfb_site")) if x]
     if not anchors:
         return c, ""
+    searched = []
     for store in ("kb", "pdb"):
         try:
             rows = _cypher(ctx, store, _TARGET_Q, {"sfs": anchors})
@@ -871,6 +872,7 @@ def resolve_target(ctx, connectome):
             if rows:
                 return c, ("%s has %d candidate current Sites (%s); using the manifest"
                            % (store.upper(), len(rows), ", ".join(r[0] for r in rows)))
+            searched.append(store.upper())
             continue
         sf, label = rows[0]
         version = version_from_label(label)
@@ -892,6 +894,10 @@ def resolve_target(ctx, connectome):
         if not pdb_sf:
             note += "; not in PDB yet"
         return c, note
+    if searched:
+        # A new dataset whose Site hasn't been created yet: not a broken check.
+        return c, "Site %s not in %s yet; using the manifest" % (
+            anchors[0], " or ".join(searched))
     return c, "current Site not resolved (no store reachable); using the manifest"
 
 
