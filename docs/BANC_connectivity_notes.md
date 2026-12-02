@@ -63,10 +63,10 @@ artifact (docs/CONNECTIVITY_BUILDS.md). No ROBOT or large Java heap is needed.
 
 ### 3. Publish
 
-Replace `connectome_BANC_n2n.owl` on the VFB data server with the new build (same name).
-The dashboard's n2n cell (`owl_header`) reads the release from the file's header, so it
-turns green by itself once the v888 file is there; until then it shows the current
-unstamped v626 file as orange, "release not recorded".
+Commit `connectome_BANC_n2n.owl.gz` and merge to `main`: the release pipeline (vfb-k8s
+`vfb-data-release`, step `connectome-movers`) loads `data_owl/connectome_*.owl.gz` from
+`main` on every run; nothing is uploaded to the data server by hand. The dashboard's
+n2n cell (`owl_file`) reads the release from the committed file's header.
 
 ## Notes
 

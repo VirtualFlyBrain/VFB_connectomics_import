@@ -1,0 +1,141 @@
+"""Offline tests for the dashboard probes (no network, no credentials)."""
+import importlib.util
+import os
+
+HERE = os.path.dirname(__file__)
+_spec = importlib.util.spec_from_file_location(
+    "dashboard_probes", os.path.join(HERE, "..", "dashboard", "probes.py"))
+probes = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(probes)
+
+
+def test_short_secret_is_not_replaced_in_published_text(monkeypatch):
+    # Replacing a short secret that also occurs in ordinary text reveals it.
+    monkeypatch.setenv("KB_PASSWORD", "vfb")
+    monkeypatch.delenv("KB_USER", raising=False)
+    text = "in repo: src/vfb_connectomics_import/x.tsv"
+    assert probes._scrub(text) == text
+
+
+def test_long_secret_and_basic_token_are_replaced(monkeypatch):
+    monkeypatch.setenv("KB_USER", "reader")
+    monkeypatch.setenv("KB_PASSWORD", "a-long-enough-password")
+    token = probes.kb_auth_header()["Authorization"].split()[1]
+    out = probes._scrub("pw a-long-enough-password hdr %s" % token)
+    assert "a-long-enough-password" not in out and token not in out
+
+
+OFN = ("Ontology(<http://virtualflybrain.org/data/VFB/OWL/connectome_manc.owl>\n"
+       "<http://virtualflybrain.org/data/VFB/OWL/neuprint_JRC_Manc_1_2_1_import.owl>\n"
+       'Annotation(<http://purl.org/dc/terms/source> "manc:v1.2.1 (Site neuprint_JRC_Manc_1_2_1)")\n')
+RDF = ('<owl:Ontology rdf:about="http://virtualflybrain.org/data/VFB/OWL/region_connectivity_manc.owl">\n'
+       "<dcterms:source>manc:v1.2.1</dcterms:source>\n<owl:versionInfo>v1.2.1</owl:versionInfo>\n")
+MANC_121 = {"vfb_site": "neuprint_JRC_Manc_1_2_1", "version": "1.2.1"}
+MANC_123 = {"kb_site": "neuprint_JRC_Manc_1_2_3", "vfb_site": "neuprint_JRC_Manc_1_2_3",
+            "version": "1.2.3"}
+
+
+def test_judge_ofn_header_by_site():
+    assert probes.judge_owl_head(OFN, MANC_121)[0] == "done"
+    state, detail = probes.judge_owl_head(OFN, MANC_123)
+    assert state == "needs_update" and "neuprint_JRC_Manc_1_2_3" in detail
+
+
+def test_judge_rdf_header_by_version_info():
+    assert probes.judge_owl_head(RDF, MANC_121)[0] == "done"
+    assert probes.judge_owl_head(RDF, MANC_123)[0] == "needs_update"
+    assert probes.judge_owl_head(RDF, {"vfb_site": "x"})[0] == "unknown"
+
+
+def test_judge_unstamped_header():
+    assert probes.judge_owl_head("Ontology(<http://x/y.owl>\n", MANC_121) == (
+        "needs_update", "release not recorded in the file")
+
+
+def test_gzip_head_decodes_a_truncated_stream():
+    import gzip
+    data = gzip.compress((RDF + "x" * 200000).encode())
+    assert probes._gunzip_head(data[:2000]).decode().startswith("<owl:Ontology")
+
+
+def test_repo_file_head(tmp_path):
+    import gzip
+    (tmp_path / "c.owl.gz").write_bytes(gzip.compress(OFN.encode()))
+    ctx = {"repo_root": str(tmp_path)}
+    state, detail = probes.probe_owl_file({"path": "c.owl.gz"}, ctx, MANC_123)
+    assert state == "needs_update" and detail.startswith("repo: c.owl.gz")
+    assert probes.probe_owl_file({"path": "none.owl.gz"}, ctx, MANC_123)[0] == "not_started"
+
+
+def test_version_from_site_label():
+    assert probes.version_from_label("Neuprint web interface - MANC:v1.2.3") == "1.2.3"
+    assert probes.version_from_label("BANC web interface v888") == "888"
+    assert probes.version_from_label("VFB CATMAID L1 CNS") is None
+
+
+def _fake_cypher(monkeypatch, answers):
+    """answers: list of row-lists returned by successive _cypher calls."""
+    calls = iter(answers)
+    monkeypatch.setattr(probes, "_cypher", lambda *a, **k: next(calls))
+
+
+def test_images_states(monkeypatch):
+    c = {"vfb_site": "S"}
+    monkeypatch.setattr(probes, "_url_exists", lambda url: True)
+    _fake_cypher(monkeypatch, [[[100, 0]]])
+    assert probes.probe_images({}, {}, c)[0] == "not_started"
+    _fake_cypher(monkeypatch, [[[100, 100]], [[["http://x/volume_man.obj"], None]]])
+    assert probes.probe_images({"sample": 1}, {}, c)[0] == "done"
+    _fake_cypher(monkeypatch, [[[100, 50]], []])
+    assert probes.probe_images({}, {}, c)[0] == "in_progress"
+    monkeypatch.setattr(probes, "_url_exists", lambda url: False)
+    _fake_cypher(monkeypatch, [[[100, 100]], [[None, ["http://x/volume.swc"]]]])
+    state, detail = probes.probe_images({"sample": 1}, {}, c)
+    assert state == "in_progress" and "missing on the data server" in detail
+
+
+def test_typing_and_rois(monkeypatch):
+    c = {"vfb_site": "S", "roi_dataset": "Xroi"}
+    _fake_cypher(monkeypatch, [[[100, 95]]])
+    assert probes.probe_typing({}, {}, c)[0] == "done"
+    _fake_cypher(monkeypatch, [[[100, 60]]])
+    assert probes.probe_typing({}, {}, c)[0] == "in_progress"
+    _fake_cypher(monkeypatch, [[[10, 10]]])
+    assert probes.probe_rois({}, {}, c)[0] == "done"
+    _fake_cypher(monkeypatch, [[[0, 0]]])
+    assert probes.probe_rois({}, {}, c)[0] == "not_started"
+    assert probes.run_fill({"type": "rois"}, {}, {"vfb_site": "S"}, "rois") == (
+        "unknown", "no roi_dataset in manifest")
+
+
+def test_retired(monkeypatch):
+    c = {"vfb_site": "S2"}
+    _fake_cypher(monkeypatch, [[]])
+    assert probes.probe_retired({}, {}, c)[0] == "done"
+    _fake_cypher(monkeypatch, [[["S1", True, 10, 10]]])
+    assert probes.probe_retired({}, {}, c)[0] == "done"
+    _fake_cypher(monkeypatch, [[["S1", False, 10, 9]]])
+    state, detail = probes.probe_retired({}, {}, c)
+    assert state == "in_progress" and "not marked Deprecated" in detail
+
+
+def test_store_probe_as_live_probe_runs_against_pdb(monkeypatch):
+    seen = []
+
+    def fake(ctx, store, q, params=None):
+        seen.append(store)
+        return [[10, 10]]
+    monkeypatch.setattr(probes, "_cypher", fake)
+    live, detail = probes.run_live({"type": "typing"}, {}, {"vfb_site": "S"}, "types")
+    assert live is True and seen == ["pdb"] and detail.startswith("live: ")
+
+
+def test_failed_checks_picks_out_broken_probes_only():
+    import sys
+    sys.path.insert(0, os.path.join(HERE, "..", "dashboard"))
+    import generate
+    rows = [{"c": {"id": "x", "label": "X"}, "target_note": "current Site S (from KB)",
+             "cells": {"a": {"detail": "PDB unreachable: timed out"},
+                       "b": {"detail": "no probe configured for this cell"},
+                       "c": {"detail": "no roi_dataset in manifest"}}}]
+    assert generate.failed_checks(rows, ["a", "b", "c"]) == ["X / a: PDB unreachable: timed out"]

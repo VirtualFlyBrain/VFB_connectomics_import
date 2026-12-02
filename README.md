@@ -188,8 +188,9 @@ How it is applied:
   (`robot diff` must report identical ontologies) and that the checks reject
   malformed files. The ROBOT-template route remains only as `--output X.tsv`, for the
   release pipeline's CATMAID step.
-- **The import dashboard reads it back** (`owl_header` probe): it range-requests the
-  first 64 kB of the uploaded file and compares the stamped Site with the target.
+- **The import dashboard reads it back** (`owl_file` probe): it reads the header of
+  the committed `data_owl/*.owl.gz`, which is what the release pipeline loads from
+  `main`, and compares the stamped Site with the current one.
 
 The command for each connectome, its edge source, and the diff of the 2026-10-21 rebuild
 against the live files are in [`docs/CONNECTIVITY_BUILDS.md`](docs/CONNECTIVITY_BUILDS.md).

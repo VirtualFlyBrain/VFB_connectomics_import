@@ -14,8 +14,9 @@ on:
       - 'src/**'
       - '.github/workflows/dashboard.yml'
   schedule:
-    - cron: '0 6 * * *'      # 06:00 UTC daily
-  workflow_dispatch:
+    # GitHub emails a failed scheduled run to whoever last edited this line.
+    - cron: '30 5 * * *'     # 05:30 UTC daily
+  workflow_dispatch:         # "Run workflow" button: rebuild on demand
 
 permissions:
   contents: read             # generated files are never committed — Pages only
@@ -33,7 +34,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The repo is public, so a committed .env cannot be un-leaked — it stays in
       # git history, forks and caches. Fail loudly rather than publish quietly.
@@ -45,7 +46,7 @@ jobs:
           fi
           echo "no tracked .env — ok"
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.10'
 
@@ -68,9 +69,20 @@ jobs:
           KB_PASSWORD: ${{ secrets.KB_PASSWORD }}
         run: python dashboard/generate.py
 
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: dashboard/site
       - id: deploy
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
+
+      # After publishing, so the rest of the page still goes out: any check that
+      # could not run (endpoint down, query rejected, secret missing) turns the
+      # run red, which is what sends the failure email.
+      - name: Fail if any check could not run
+        run: |
+          if [ -s dashboard/failed_checks.txt ]; then
+            while IFS= read -r line; do echo "::error::$line"; done < dashboard/failed_checks.txt
+            exit 1
+          fi
+          echo "every check ran"

@@ -29,3 +29,4 @@ ledger-*.jsonl
 report-*.csv
 archive/
 compare/
+dashboard/failed_checks.txt

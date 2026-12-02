@@ -18,6 +18,7 @@ An update probe returns (needs_update, detail):
 
 import base64
 import glob
+import gzip
 import json
 import os
 import re
@@ -25,6 +26,7 @@ import ssl
 import urllib.parse
 import urllib.request
 import urllib.error
+import zlib
 
 FILL_STATES = ("done", "needs_update", "in_progress", "not_started", "unknown")
 
@@ -99,6 +101,15 @@ _SECRET_ENV_VARS = ("KB_PASSWORD", "NEUPRINT_TOKEN")
 _USERINFO_RE = re.compile(r"://[^/\s:@]+:[^/\s@]+@")
 
 
+# A secret shorter than this is not replaced in published text. Replacing a short
+# value that also occurs in ordinary text gives it away: a 3-letter password that
+# is also part of the package name turned every repo path on the page into
+# "src/***KB_PASSWORD***_connectomics_import/...", which tells any reader the
+# password. Credentials only travel in headers, so the literal never reaches a
+# probe detail anyway; the base64 Basic token below is long and is still scrubbed.
+_MIN_SCRUB_LEN = 12
+
+
 def _secret_values():
     """Every string that must never be published — including DERIVED forms.
 
@@ -110,7 +121,7 @@ def _secret_values():
     out = []
     for name in _SECRET_ENV_VARS:
         val = os.environ.get(name)
-        if val and len(val) >= 3:
+        if val and len(val) >= _MIN_SCRUB_LEN:
             out.append((val, name))
     user, password = os.environ.get("KB_USER"), os.environ.get("KB_PASSWORD")
     if user and password:
@@ -182,6 +193,9 @@ def _urlopen(req):
     allowed to fail, and the calling probe degrades to "unknown" — which is
     exactly what it already does when the token is missing entirely.
     """
+    if not req.has_header("User-agent"):
+        # The VFB data server answers 403 to urllib's default User-Agent.
+        req.add_header("User-agent", "vfb-connectome-dashboard")
     try:
         return urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT, context=_SSL_CTX)
     except urllib.error.URLError as e:
@@ -302,34 +316,116 @@ def _same_site(a, b):
     return bool(a) and norm(a) == norm(b)
 
 
-def probe_owl_header(cfg, ctx, connectome=None, stage_id=None):
-    """Fill probe: the newest matching OWL on the data server, judged by the
-    release its header records against the connectome's target Site:
+def _version_info(text):
+    """owl:versionInfo from an RDF/XML header (vfb-region-connectivity), else None."""
+    m = re.search(r"<owl:versionInfo[^>]*>\s*([^<]+?)\s*<", text)
+    return m.group(1) if m else None
 
-      stamped with the target Site   -> done
-      stamped with another Site      -> needs_update (built from an older release)
-      no version IRI in the header   -> needs_update ("release not recorded")
+
+def _rdf_dc_source(text):
+    m = re.search(r"<dcterms:source[^>]*>\s*([^<]+?)\s*<", text)
+    return m.group(1) if m else None
+
+
+def _get_bytes(url, headers=None):
+    req = urllib.request.Request(url, headers=headers or {})
+    with _urlopen(req) as r:
+        return r.read(_OWL_HEAD_BYTES)
+
+
+def _gunzip_head(data):
+    """Decompress the start of a gzip stream; a truncated tail is expected."""
+    return zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(data)
+
+
+def _owl_head(cfg, ctx):
+    """(header text, where) for the file a cell names, or (None, (state, detail)).
+
+    Three sources, by key:
+      path:  a file in this repo (the release pipeline loads data_owl/*.owl.gz
+             from main, so the checkout IS what the next release loads)
+      url:   a remote file, e.g. vfb-region-connectivity on GitHub; only the
+             first 64 kB is fetched (Range), gzip decoded as far as it goes
+      match: the newest matching file on the VFB data server
     """
+    if cfg.get("path"):
+        rel = cfg["path"]
+        full = os.path.join(ctx["repo_root"], rel)
+        if not os.path.exists(full):
+            return None, ("not_started", "no %s in repo" % rel)
+        opener = gzip.open if full.endswith(".gz") else open
+        with opener(full, "rb") as f:
+            raw = f.read(_OWL_HEAD_BYTES)
+        return raw.decode("utf-8", "replace"), "repo: " + rel
+    if cfg.get("url"):
+        url = cfg["url"]
+        try:
+            raw = _get_bytes(url, headers={"Range": "bytes=0-%d" % (_OWL_HEAD_BYTES - 1)})
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None, ("not_started", "not published: %s" % url)
+            return None, ("unknown", "could not read %s: %s" % (url, e))
+        except Exception as e:            # noqa: BLE001 — degrade, never raise
+            return None, ("unknown", "could not read %s: %s" % (url, e))
+        if url.endswith(".gz"):
+            try:
+                raw = _gunzip_head(raw)
+            except zlib.error as e:
+                return None, ("unknown", "%s is not gzip: %s" % (url, e))
+        return raw.decode("utf-8", "replace"), url.rsplit("/", 1)[-1]
     hit, failed = _owl_index_hit(cfg, ctx)
     if failed:
-        return failed
+        return None, failed
     name, date, size = hit
-    uploaded = "uploaded: %s (%s, %.0f MB)" % (name, date, size / 1e6)
+    where = "data server: %s (%s, %.0f MB)" % (name, date, size / 1e6)
     try:
         head = _get(ctx["owl_index_url"] + name,
                     headers={"Range": "bytes=0-%d" % (_OWL_HEAD_BYTES - 1)})
-    except Exception as e:                # noqa: BLE001 — degrade, never raise
-        return "unknown", "%s; could not read its header: %s" % (uploaded, e)
+    except Exception as e:                # noqa: BLE001
+        return None, ("unknown", "%s; could not read its header: %s" % (where, e))
+    return head, where
+
+
+def judge_owl_head(head, connectome):
+    """(state, detail) for an OWL header against the connectome's target release.
+
+    The release is read from the file itself, in this order:
+      version IRI .../<Site>_import.owl (connectivity builds in this repo)
+          -> compared with the target Site (kb_site / vfb_site)
+      owl:versionInfo (vfb-region-connectivity)
+          -> compared with the target version
+    Matching -> done; another release -> needs_update; nothing recorded ->
+    needs_update ("release not recorded in the file").
+    """
+    target = connectome.get("kb_site") or connectome.get("vfb_site")
     site = site_from_owl_header(head)
-    targets = [connectome.get("kb_site"), connectome.get("vfb_site")]
-    if site is None:
-        return "needs_update", "%s; release not recorded in the file" % uploaded
-    source = _dc_source_from_owl_header(head)
-    built = "built from Site %s%s" % (site, " — " + source if source else "")
-    if any(_same_site(site, t) for t in targets if t):
-        return "done", "%s; %s" % (uploaded, built)
-    return "needs_update", "%s; %s, target is %s" % (
-        uploaded, built, connectome.get("kb_site") or connectome.get("vfb_site"))
+    if site:
+        source = _dc_source_from_owl_header(head)
+        built = "built from " + (source if source and site in source else "Site " + site)
+        if any(_same_site(site, t) for t in
+               (connectome.get("kb_site"), connectome.get("vfb_site")) if t):
+            return "done", built
+        return "needs_update", "%s; current Site is %s" % (built, target)
+    vi = _version_info(head)
+    if vi:
+        source = _rdf_dc_source(head)
+        built = "built from %s" % (source or "version " + vi)
+        want = connectome.get("version")
+        if not want:
+            return "unknown", "%s; no target version to compare with" % built
+        if _parse_version(vi) == _parse_version(want):
+            return "done", built
+        return "needs_update", "%s; current version is %s (Site %s)" % (built, want, target)
+    return "needs_update", "release not recorded in the file"
+
+
+def probe_owl_file(cfg, ctx, connectome=None, stage_id=None):
+    """Fill probe: which release a built OWL is from, judged against the target."""
+    head, where = _owl_head(cfg, ctx)
+    if head is None:
+        return where                       # (state, detail) of the failure
+    state, detail = judge_owl_head(head, connectome)
+    return state, "%s; %s" % (where, detail)
 
 
 # --------------------------------------------------------------------------- #
@@ -682,11 +778,283 @@ def probe_kb_dataset(cfg, ctx, connectome, stage_id=None):
 
 
 # --------------------------------------------------------------------------- #
+# shared Cypher helper
+# --------------------------------------------------------------------------- #
+class StoreUnavailable(Exception):
+    """The store can't be queried (no credentials / no URL configured)."""
+
+
+class NotConfigured(Exception):
+    """The manifest lacks what this probe needs (e.g. no roi_dataset)."""
+
+
+def _cypher(ctx, store, query, params=None):
+    """Rows of one read-only statement against 'kb' or 'pdb'. Raises on failure."""
+    if store == "kb":
+        headers = kb_auth_header()
+        if not headers:
+            raise StoreUnavailable("KB_USER / KB_PASSWORD not set — cannot check the KB")
+        url = ctx.get("kb_tx_url")
+    else:
+        headers, url = None, ctx.get("pdb_tx_url")
+    if not url:
+        raise StoreUnavailable("no %s_tx_url configured in manifest meta" % store)
+    stmt = {"statement": query}
+    if params:
+        stmt["parameters"] = params
+    res = _post_json(url, {"statements": [stmt]}, headers=headers)
+    if res.get("errors"):
+        raise RuntimeError("%s query error: %s" % (store.upper(), res["errors"]))
+    return [r.get("row") for r in (res["results"][0].get("data") or [])]
+
+
+def _store_site(connectome, store):
+    """The connectome's Site short_form as spelt in that store."""
+    if store == "kb":
+        return connectome.get("kb_site") or connectome.get("vfb_site")
+    return connectome.get("vfb_site")
+
+
+# --------------------------------------------------------------------------- #
+# target resolution — which Site is current for each connectome?
+# --------------------------------------------------------------------------- #
+# The manifest names A Site for each connectome; that is only an anchor. Each
+# release is a new Site, linked from the old one by term_replaced_by, so the
+# current target is the end of that chain. Following it at build time means a
+# version bump (MANC 1.2.1 -> 1.2.3) needs no manifest edit.
+_TARGET_Q = ("MATCH (s:Site) WHERE s.short_form IN $sfs "
+             "MATCH (s)-[:term_replaced_by*0..8]->(t:Site) "
+             "WHERE NOT (t)-[:term_replaced_by]->(:Site) "
+             "RETURN DISTINCT t.short_form, t.label")
+_PDB_SITES_Q = "MATCH (s:Site) RETURN s.short_form"
+_pdb_sites_cache = {}
+
+
+def _norm_site(sf):
+    return (sf or "").lower().replace("-", "_")
+
+
+def version_from_label(label):
+    """'Neuprint web interface - MANC:v1.2.3' -> '1.2.3'; 'BANC ... v888' -> '888'."""
+    m = re.search(r"v(\d+(?:\.\d+)*)\s*$", label or "")
+    return m.group(1) if m else None
+
+
+def _pdb_spelling(ctx, sf):
+    """PDB's spelling of a KB short_form (male-cns_v1_0 -> male_cns_v1_0), or None."""
+    if "map" not in _pdb_sites_cache:
+        _pdb_sites_cache["map"] = {_norm_site(r[0]): r[0]
+                                   for r in _cypher(ctx, "pdb", _PDB_SITES_Q)}
+    return _pdb_sites_cache["map"].get(_norm_site(sf))
+
+
+def resolve_target(ctx, connectome):
+    """Return (connectome with the current Site filled in, note).
+
+    Asks the KB first (where a new release is curated), then PDB. When the chain
+    moves past the manifest's Site, manifest dataset names are dropped: they
+    belong to the older release. On any failure the manifest values stand.
+    """
+    c = dict(connectome)
+    anchors = [x for x in (c.get("kb_site"), c.get("vfb_site")) if x]
+    if not anchors:
+        return c, ""
+    for store in ("kb", "pdb"):
+        try:
+            rows = _cypher(ctx, store, _TARGET_Q, {"sfs": anchors})
+        except StoreUnavailable:
+            continue
+        except Exception as e:            # noqa: BLE001
+            return c, _scrub("could not resolve the current Site in %s: %s"
+                             % (store.upper(), e))
+        if len(rows) != 1:
+            if rows:
+                return c, ("%s has %d candidate current Sites (%s); using the manifest"
+                           % (store.upper(), len(rows), ", ".join(r[0] for r in rows)))
+            continue
+        sf, label = rows[0]
+        version = version_from_label(label)
+        moved = not any(_same_site(sf, a) for a in anchors)
+        try:
+            pdb_sf = _pdb_spelling(ctx, sf)
+        except Exception:                 # noqa: BLE001
+            pdb_sf = None
+        # From PDB, sf is PDB's spelling; the KB probes' fallback normalises it.
+        c["kb_site"] = sf if (store == "kb" or moved) else c.get("kb_site") or sf
+        c["vfb_site"] = pdb_sf or sf
+        if version:
+            c["version"] = version
+        note = "current Site %s (from %s)" % (sf, store.upper())
+        if moved:
+            for k in ("vfb_dataset", "kb_dataset"):
+                c.pop(k, None)
+            note += "; manifest names %s, superseded via term_replaced_by" % anchors[0]
+        if not pdb_sf:
+            note += "; not in PDB yet"
+        return c, note
+    return c, "current Site not resolved (no store reachable); using the manifest"
+
+
+# --------------------------------------------------------------------------- #
+# KB / PDB count probes for the curation stages
+#
+# Each takes `store: kb` (default — where curation lands first) or `store: pdb`,
+# and can also be the cell's `live:` probe, which runs it against PDB.
+# --------------------------------------------------------------------------- #
+def _pct(a, b):
+    return "%.1f%%" % (100.0 * a / b) if b else "n/a"
+
+
+def _first_url(v):
+    """in_register_with file properties come back as single-element lists."""
+    if isinstance(v, (list, tuple)):
+        v = v[0] if v else None
+    return v if isinstance(v, str) and v.startswith("http") else None
+
+
+def _url_exists(url):
+    req = urllib.request.Request(url, method="HEAD")
+    try:
+        with _urlopen(req) as r:
+            return 200 <= r.status < 400
+    except urllib.error.HTTPError:
+        return False
+
+
+_IMAGES_Q = ("MATCH (:Site {short_form:$sf})<-[:database_cross_reference]-(n:Individual) "
+             "WHERE NOT n:Deprecated "
+             "OPTIONAL MATCH (n)<-[:depicts]-()-[r:in_register_with]->() "
+             "WITH n, max(CASE WHEN r.swc IS NOT NULL OR r.obj IS NOT NULL "
+             "THEN 1 ELSE 0 END) AS img "
+             "RETURN count(n), sum(img)")
+_IMAGE_SAMPLE_Q = ("MATCH (:Site {short_form:$sf})<-[:database_cross_reference]-(n:Individual) "
+                   "WHERE NOT n:Deprecated WITH n ORDER BY rand() LIMIT 200 "
+                   "MATCH (n)<-[:depicts]-()-[r:in_register_with]->() "
+                   "WHERE r.swc IS NOT NULL OR r.obj IS NOT NULL "
+                   "RETURN r.obj, r.swc LIMIT $k")
+
+
+def probe_images(cfg, ctx, connectome, stage_id=None):
+    """Skeletons / meshes: share of the Site's neurons with a registered swc or obj,
+    plus a HEAD check of a random sample of those files on the data server.
+
+      no neurons, or none imaged                -> not_started
+      >= min_fraction imaged and samples served -> done
+      otherwise                                 -> in_progress
+    """
+    store = cfg.get("store", "kb")
+    sf = _store_site(connectome, store)
+    n, img = _cypher(ctx, store, _IMAGES_Q, {"sf": sf})[0]
+    where = store.upper()
+    if not n:
+        return "not_started", "no neurons for Site %s in %s" % (sf, where)
+    if not img:
+        return "not_started", "none of %d neurons has a skeleton or mesh in %s" % (n, where)
+    detail = "%d of %d neurons imaged in %s (%s)" % (img, n, where, _pct(img, n))
+    k = int(cfg.get("sample", 10))
+    missing = []
+    for obj, swc in _cypher(ctx, store, _IMAGE_SAMPLE_Q, {"sf": sf, "k": k}):
+        url = _first_url(obj) or _first_url(swc)
+        if url and not _url_exists(url):
+            missing.append(url)
+    if missing:
+        return "in_progress", "%s; %d of %d sampled files missing on the data server, e.g. %s" % (
+            detail, len(missing), k, missing[0])
+    if img / n < float(cfg.get("min_fraction", 0.99)):
+        return "in_progress", detail
+    return "done", "%s; %d sampled files served" % (detail, k)
+
+
+_ROI_Q = ("MATCH (:DataSet {short_form:$ds})<-[:has_source]-(i:Individual) "
+          "WHERE NOT i:Deprecated "
+          "OPTIONAL MATCH (i)<-[:depicts]-()-[r:in_register_with]->() "
+          "WITH i, max(CASE WHEN r IS NULL THEN 0 ELSE 1 END) AS img "
+          "RETURN count(i), sum(img)")
+
+
+def _roi_counts(cfg, ctx, connectome):
+    ds = cfg.get("dataset") or connectome.get("roi_dataset")
+    if not ds:
+        raise NotConfigured("no roi_dataset in manifest")
+    store = cfg.get("store", "kb")
+    n, img = _cypher(ctx, store, _ROI_Q, {"ds": ds})[0]
+    return ds, store.upper(), n or 0, img or 0
+
+
+def probe_rois(cfg, ctx, connectome, stage_id=None):
+    """ROIs loaded: individuals in the connectome's ROI DataSet (e.g. Berg2025aroi)."""
+    ds, where, n, img = _roi_counts(cfg, ctx, connectome)
+    if not n:
+        return "not_started", "no ROI individuals in DataSet %s in %s" % (ds, where)
+    return "done", "%d ROIs in %s (%s), %d with images" % (n, ds, where, img)
+
+
+# Generic classes every neuron gets before typing.
+_GENERIC_NEURON_CLASSES = ["FBbt_00005106", "FBbt_00047095", "FBbt_00001446"]
+_TYPING_Q = ("MATCH (:Site {short_form:$sf})<-[:database_cross_reference]-(n:Individual) "
+             "WHERE NOT n:Deprecated "
+             "OPTIONAL MATCH (n)-[:INSTANCEOF]->(c:Class) WHERE NOT c.short_form IN $generic "
+             "WITH n, count(c) AS k "
+             "RETURN count(n), sum(CASE WHEN k > 0 THEN 1 ELSE 0 END)")
+
+
+def probe_typing(cfg, ctx, connectome, stage_id=None):
+    """FBbt annotations: share of the Site's neurons typed beyond neuron /
+    adult neuron / larval neuron (the connectome-curation records)."""
+    store = cfg.get("store", "kb")
+    sf = _store_site(connectome, store)
+    n, typed = _cypher(ctx, store, _TYPING_Q,
+                       {"sf": sf, "generic": cfg.get("generic", _GENERIC_NEURON_CLASSES)})[0]
+    where = store.upper()
+    if not n:
+        return "not_started", "no neurons for Site %s in %s" % (sf, where)
+    detail = "%d of %d neurons have an FBbt type in %s (%s)" % (typed, n, where, _pct(typed, n))
+    if not typed:
+        return "not_started", detail
+    if typed / n < float(cfg.get("min_fraction", 0.9)):
+        return "in_progress", detail
+    return "done", detail
+
+
+_RETIRED_Q = ("MATCH (t:Site {short_form:$sf}) "
+              "MATCH (old:Site)-[:term_replaced_by*1..8]->(t) "
+              "OPTIONAL MATCH (old)<-[:database_cross_reference]-(n:Individual) "
+              "WHERE NOT (n)-[:database_cross_reference]->(t) "
+              "RETURN old.short_form, 'Deprecated' IN labels(old), count(n), "
+              "sum(CASE WHEN n:Deprecated THEN 1 ELSE 0 END)")
+
+
+def probe_retired(cfg, ctx, connectome, stage_id=None):
+    """Old version retired: every earlier Site (term_replaced_by -> current) has
+    had its dropped neurons (on the old Site, not the current one) deprecated.
+
+      no earlier Site                       -> done ("nothing to retire")
+      every dropped neuron deprecated       -> done
+      some dropped neurons not deprecated   -> in_progress
+    """
+    store = cfg.get("store", "kb")
+    sf = _store_site(connectome, store)
+    rows = _cypher(ctx, store, _RETIRED_Q, {"sf": sf})
+    if not rows:
+        return "done", "no earlier release of Site %s in %s, nothing to retire" % (
+            sf, store.upper())
+    parts, outstanding = [], 0
+    for old, old_dep, dropped, dep in rows:
+        left = dropped - dep
+        outstanding += left
+        parts.append("%s: %d of %d dropped neurons deprecated%s" % (
+            old, dep, dropped, "" if old_dep else ", Site not marked Deprecated"))
+    detail = "; ".join(parts) + " (%s)" % store.upper()
+    return ("in_progress" if outstanding else "done"), detail
+
+
+# --------------------------------------------------------------------------- #
 # dispatch
 # --------------------------------------------------------------------------- #
 _FILL = {
     "owl_index": probe_owl_index,
-    "owl_header": probe_owl_header,
+    "owl_header": probe_owl_file,      # old name, kept for manifests that use it
+    "owl_file": probe_owl_file,
     "repo_glob": probe_repo_glob,
     "jenkins": probe_jenkins,
     "manual": probe_manual,
@@ -694,7 +1062,14 @@ _FILL = {
     "pdb_dataset": probe_pdb_dataset,
     "kb_dataset": probe_kb_dataset,
     "kb_cypher": probe_kb_exists,
+    "images": probe_images,
+    "rois": probe_rois,
+    "typing": probe_typing,
+    "retired": probe_retired,
 }
+
+# Fill probes that can also be a cell's live probe, run against PDB.
+_STORE_PROBES = ("images", "rois", "typing", "retired")
 
 
 def run_fill(cfg, ctx, connectome, stage_id):
@@ -707,6 +1082,15 @@ def run_fill(cfg, ctx, connectome, stage_id):
         return "unknown", "unknown probe type: %s" % cfg.get("type")
     try:
         state, detail = fn(cfg, ctx, connectome, stage_id)
+    except NotConfigured as e:
+        return "unknown", str(e)
+    except StoreUnavailable as e:
+        if cfg.get("type") in _STORE_PROBES and cfg.get("store", "kb") == "kb":
+            # Better a PDB answer (a release behind) than none; the note keeps
+            # the run marked as having a broken check.
+            state, detail = run_fill(dict(cfg, store="pdb"), ctx, connectome, stage_id)
+            return state, "%s; showing PDB instead: %s" % (_scrub(str(e)), detail)
+        return "unknown", _scrub(str(e))
     except Exception as e:                # noqa: BLE001
         return "unknown", _scrub("probe error: %s" % e)
     return state, _scrub(detail)
@@ -732,6 +1116,10 @@ def run_update(cfg, ctx, connectome):
 
 
 def run_live(cfg, ctx, connectome, stage_id):
+    if cfg and cfg.get("type") in _STORE_PROBES:
+        state, detail = run_fill(dict(cfg, store="pdb"), ctx, connectome, stage_id)
+        live = {"done": True, "unknown": None}.get(state, False)
+        return live, "live: " + detail
     if not cfg or cfg.get("type") != "pdb_cypher":
         return None, ""
     try:
