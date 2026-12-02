@@ -20,7 +20,9 @@
 #   rois             - individuals in the connectome's ROI DataSet (roi_dataset)
 #   typing           - share of neurons with an FBbt type beyond neuron /
 #                      adult neuron / larval neuron
-#   retired          - neurons dropped since an earlier Site are all deprecated
+#   retired          - neurons dropped since an earlier Site are all deprecated, and
+#                      each earlier neuPrint Site is deprecated only if neuPrint no
+#                      longer serves it (VFB2 docs: Versions & Deprecation)
 #   neuprint_upstream- newer version upstream? (needs NEUPRINT_TOKEN env)
 #   gcs_versions     - newer version folder in a public GCS bucket? (BANC)
 #   pdb_cypher       - query PDB; nonzero result -> live in current release
