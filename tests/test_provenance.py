@@ -32,6 +32,8 @@ LINKS = {
                    "https://flywire.ai/"],
     "catmaid_l1em": ["https://l1em.catmaid.virtualflybrain.org/?pid=1&tool=tracingtool&sid0=1"
                      "&s0=2&active_skeleton_id="],
+    # FANC_v1816 (KB 2026-12-02): NeuroGlass on the public FANC bucket, no version in the link
+    "FANC_v1816": ['https://vfb.neuroglass.io/embed#!{"dimensions":{"x":[4.3e-09,"m"],"y":[4.3e-09,"m"],"z":[4.5e-08,"m"]},"position":[41984,111616,2200],"crossSectionScale":180,"projectionScale":260000,"showSlices":false,"layout":"xy-3d","layers":[{"type":"image","source":"precomputed://gs://lee-lab_female-adult-nerve-cord/alignmentV4/em/rechunked","name":"FANC EM"},{"type":"segmentation","source":{"url":"precomputed://gs://lee-lab_female-adult-nerve-cord/alignmentV4/volume_meshes","subsources":{"mesh":true,"properties":true},"enableDefaultSubsources":false},"name":"VNC outline","objectAlpha":0.3,"meshSilhouetteRendering":3,"segmentDefaultColor":"#aaaaaa","segments":["1"]},{"type":"segmentation","source":{"url":"precomputed://gs://lee-lab_female-adult-nerve-cord/meshes/FANC/FANC_neurons","subsources":{"mesh":true},"enableDefaultSubsources":false},"name":"FANC v1816 neuron","segmentDefaultColor":"#00d0ff","segments":["', "https://fanc.community/"],
 }
 
 
@@ -41,6 +43,7 @@ LINKS = {
     ("BANC888", "codex", "banc:888", "888"),
     ("flywire783", "codex", "flywire:783", "783"),
     ("catmaid_l1em", "catmaid", "catmaid_l1em:2026-10-21", "2026-10-21"),
+    ("FANC_v1816", "cave", "fanc:1816", "1816"),
 ])
 def test_parse_site_links(site, kind, source, version):
     p = parse_site_links(site, LINKS[site], today=DAY)
@@ -52,6 +55,7 @@ def test_parse_site_links(site, kind, source, version):
 def test_typed_accessors():
     assert parse_site_links("male-cns_v1_0", LINKS["male-cns_v1_0"]).neuprint_dataset == "male-cns:v1.0"
     assert parse_site_links("BANC888", LINKS["BANC888"]).materialization == 888
+    assert parse_site_links("FANC_v1816", LINKS["FANC_v1816"]).materialization == 1816
     cat = parse_site_links("catmaid_l1em", LINKS["catmaid_l1em"], today=DAY)
     assert cat.endpoint == "https://l1em.catmaid.virtualflybrain.org/"
     assert cat.neuprint_dataset is None and cat.materialization is None
@@ -60,6 +64,9 @@ def test_typed_accessors():
 def test_unrecognised_links_refuse():
     with pytest.raises(ValueError):
         parse_site_links("mystery", ["https://example.org/"])
+    # a FANC link on a Site not named for its snapshot cannot give a version
+    with pytest.raises(ValueError):
+        parse_site_links("FANC_NeuroGlass", LINKS["FANC_v1816"])
 
 
 def test_write_provenance(tmp_path):

@@ -7,6 +7,9 @@ source release is recorded on that Site's `link_base`:
   * neuprint  — `dataset=male-cns:v1.0`        -> neuprint dataset to query
   * codex     — `data_version=888` (+ `dataset=banc`) -> CAVE / bucket materialization
   * CATMAID   — `https://<host>/?pid=<n>`      -> live server, no version
+  * FANC      — links to NeuroGlass on the public FANC bucket, which carries no
+                version; the Site is named for its CAVE snapshot (FANC_v1816), so
+                the version comes from the short_form
 
 so each build takes one argument, `--site`, and derives the rest here. The build
 stamps it into the OWL header it writes (version IRI + dc:source; owl_writer.py),
@@ -27,7 +30,7 @@ VERSION_IRI_BASE = "http://virtualflybrain.org/data/VFB/OWL/"
 @dataclass
 class Provenance:
     site: str                 # VFB Site short_form, the version token
-    kind: str                 # "neuprint" | "codex" | "catmaid"
+    kind: str                 # "neuprint" | "codex" | "catmaid" | "cave"
     source: str               # e.g. "male-cns:v1.0", "banc:888", "flywire:783"
     version: str = ""         # source release: "v1.0", "888", or the build date for CATMAID
     endpoint: str = ""        # CATMAID server base URL
@@ -39,8 +42,8 @@ class Provenance:
 
     @property
     def materialization(self):
-        """CAVE / bucket materialization (int); only for kind == codex."""
-        return int(self.version) if self.kind == "codex" else None
+        """CAVE / bucket materialization (int); only for kind == codex or cave."""
+        return int(self.version) if self.kind in ("codex", "cave") else None
 
     @property
     def version_iri(self):
@@ -70,6 +73,10 @@ def parse_site_links(site, link_texts, today=None):
             name = (q.get("dataset") or ["flywire"])[0]
             v = q["data_version"][0]
             return Provenance(site, "codex", "%s:%s" % (name, v), v)
+    for text in texts:
+        m = re.search(r"_v(\d+)$", site)
+        if "lee-lab_female-adult-nerve-cord" in text and m:
+            return Provenance(site, "cave", "fanc:%s" % m.group(1), m.group(1))
     for text in texts:
         parts = urlsplit(text)
         if "catmaid" in parts.netloc:
