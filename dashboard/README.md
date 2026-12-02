@@ -59,7 +59,7 @@ n2n:
 | `images` | share of the Site's neurons with a registered skeleton or mesh, and a HEAD request for a random sample of 10 of those files on the data server | **Skeletons / Meshes**. Done at ≥ 99% imaged with every sampled file served (`min_fraction`, `sample`) |
 | `rois` | individuals in the connectome's ROI DataSet (`roi_dataset`, e.g. `Berg2025aroi`) | **ROIs loaded** |
 | `typing` | share of the Site's neurons with an FBbt type other than neuron / adult neuron / larval neuron (the connectome-curation records) | **FBbt annotations**. Done at ≥ 90% (`min_fraction`) |
-| `retired` | every earlier Site (`term_replaced_by` → current): its neurons that are not on the current Site are all `Deprecated` | **Old version retired**. Done when there is no earlier Site |
+| `retired` | every earlier Site (`term_replaced_by` → current): its neurons that are not on the current Site (DataSet nodes excluded) are all `Deprecated`; and, for neuPrint Sites, the Site is `Deprecated` exactly when neuPrint no longer serves that dataset version. Follows the VFB2 page *Versions & Deprecation*: old Sites whose links still resolve stay live | **Old version retired**. Done when there is no earlier Site. The neuPrint Site check needs `NEUPRINT_TOKEN` and is skipped without it |
 | `neuprint_upstream` | is a newer version available upstream | *update* probe; needs `NEUPRINT_TOKEN` env |
 | `gcs_versions` | newer version folder in a public GCS bucket | *update* probe; tokenless (BANC) |
 | `pdb_cypher` | is it live in PDB right now | *live* probe (and a *fill* probe for neurons, and for CATMAID n→n, which each release builds from the live server). Uses a stage-aware default query, or a `query:` you supply |

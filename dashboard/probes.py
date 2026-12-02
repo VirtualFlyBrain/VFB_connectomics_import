@@ -1025,18 +1025,50 @@ def probe_typing(cfg, ctx, connectome, stage_id=None):
 _RETIRED_Q = ("MATCH (t:Site {short_form:$sf}) "
               "MATCH (old:Site)-[:term_replaced_by*1..8]->(t) "
               "OPTIONAL MATCH (old)<-[:database_cross_reference]-(n:Individual) "
-              "WHERE NOT (n)-[:database_cross_reference]->(t) "
+              "WHERE NOT (n)-[:database_cross_reference]->(t) AND NOT n:DataSet "
               "RETURN old.short_form, 'Deprecated' IN labels(old), count(n), "
-              "sum(CASE WHEN n:Deprecated THEN 1 ELSE 0 END)")
+              "sum(CASE WHEN n:Deprecated THEN 1 ELSE 0 END), old.link_base")
+
+_NEUPRINT_DS_RE = re.compile(r"neuprint\.janelia\.org/.*?[?&]dataset=([^&]+)")
+
+
+def _neuprint_link_dataset(link_base):
+    """'manc:v1.0' from a neuPrint Site's link_base, else None."""
+    link = link_base[0] if isinstance(link_base, list) and link_base else link_base
+    m = _NEUPRINT_DS_RE.search(link or "")
+    return urllib.parse.unquote(m.group(1)) if m else None
+
+
+def _neuprint_datasets(ctx):
+    """Datasets neuPrint serves now (cached per run), or None if unknown."""
+    if "_neuprint_datasets" not in ctx:
+        token = os.environ.get("NEUPRINT_TOKEN")
+        found = None
+        if token:
+            try:
+                found = set(json.loads(_get(
+                    "https://neuprint.janelia.org/api/dbmeta/datasets",
+                    headers={"Authorization": "Bearer " + token})) or {})
+            except Exception:             # noqa: BLE001
+                found = None
+        ctx["_neuprint_datasets"] = found
+    return ctx["_neuprint_datasets"]
 
 
 def probe_retired(cfg, ctx, connectome, stage_id=None):
-    """Old version retired: every earlier Site (term_replaced_by -> current) has
-    had its dropped neurons (on the old Site, not the current one) deprecated.
+    """Old version retired, per VFB's deprecation policy (VFB2 docs, Data > EM >
+    Versions & Deprecation): every neuron on an earlier Site (term_replaced_by ->
+    current) but not on the current one is deprecated, and each earlier Site is
+    deprecated only if its links no longer resolve.
 
-      no earlier Site                       -> done ("nothing to retire")
-      every dropped neuron deprecated       -> done
-      some dropped neurons not deprecated   -> in_progress
+      no earlier Site                                   -> done ("nothing to retire")
+      dropped neurons all deprecated, Sites consistent  -> done
+      a dropped neuron not deprecated, or a Site
+        deprecated while upstream still serves it (or
+        the reverse)                                    -> in_progress
+
+    Whether an old Site's upstream still serves it is only checked for neuPrint
+    (needs NEUPRINT_TOKEN); other Sites are left as they are.
     """
     store = cfg.get("store", "kb")
     sf = _store_site(connectome, store)
@@ -1045,11 +1077,22 @@ def probe_retired(cfg, ctx, connectome, stage_id=None):
         return "done", "no earlier release of Site %s in %s, nothing to retire" % (
             sf, store.upper())
     parts, outstanding = [], 0
-    for old, old_dep, dropped, dep in rows:
+    for row in rows:
+        old, old_dep, dropped, dep = row[:4]
+        link_base = row[4] if len(row) > 4 else None
         left = dropped - dep
         outstanding += left
-        parts.append("%s: %d of %d dropped neurons deprecated%s" % (
-            old, dep, dropped, "" if old_dep else ", Site not marked Deprecated"))
+        part = "%s: %d of %d dropped neurons deprecated" % (old, dep, dropped)
+        np_ds = _neuprint_link_dataset(link_base)
+        served = _neuprint_datasets(ctx) if np_ds else None
+        if served is not None:
+            if old_dep and np_ds in served:
+                outstanding += 1
+                part += ", Site deprecated but neuPrint still serves %s" % np_ds
+            elif not old_dep and np_ds not in served:
+                outstanding += 1
+                part += ", Site not deprecated but neuPrint no longer serves %s" % np_ds
+        parts.append(part)
     detail = "; ".join(parts) + " (%s)" % store.upper()
     return ("in_progress" if outstanding else "done"), detail
 

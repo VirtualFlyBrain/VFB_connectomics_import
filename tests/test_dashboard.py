@@ -112,11 +112,42 @@ def test_retired(monkeypatch):
     c = {"vfb_site": "S2"}
     _fake_cypher(monkeypatch, [[]])
     assert probes.probe_retired({}, {}, c)[0] == "done"
-    _fake_cypher(monkeypatch, [[["S1", True, 10, 10]]])
+    # An old Site left undeprecated is fine (its links may still resolve).
+    _fake_cypher(monkeypatch, [[["S1", False, 10, 10, None]]])
     assert probes.probe_retired({}, {}, c)[0] == "done"
-    _fake_cypher(monkeypatch, [[["S1", False, 10, 9]]])
+    _fake_cypher(monkeypatch, [[["S1", True, 10, 9, None]]])
     state, detail = probes.probe_retired({}, {}, c)
-    assert state == "in_progress" and "not marked Deprecated" in detail
+    assert state == "in_progress" and "9 of 10" in detail
+
+
+NP_LINK = ["https://neuprint.janelia.org/results?dataset=manc:v1.0&qt=findneurons&q=1"]
+NP_LINK_ENC = ["https://neuprint.janelia.org/results?dataset=male-cns%3Av0.9&qt=findneurons"]
+
+
+def test_neuprint_link_dataset():
+    assert probes._neuprint_link_dataset(NP_LINK) == "manc:v1.0"
+    assert probes._neuprint_link_dataset(NP_LINK_ENC) == "male-cns:v0.9"
+    assert probes._neuprint_link_dataset(
+        ["https://codex.flywire.ai/app/cell_details?dataset=banc&root_id="]) is None
+
+
+def test_retired_site_deprecation_follows_upstream(monkeypatch):
+    c = {"vfb_site": "S2"}
+    ctx = {"_neuprint_datasets": {"manc:v1.0", "manc:v1.2.3"}}
+    # deprecated while neuPrint still serves it -> wrong
+    _fake_cypher(monkeypatch, [[["S1", True, 5, 5, NP_LINK]]])
+    state, detail = probes.probe_retired({}, dict(ctx), c)
+    assert state == "in_progress" and "still serves manc:v1.0" in detail
+    # live upstream and not deprecated -> fine
+    _fake_cypher(monkeypatch, [[["S1", False, 5, 5, NP_LINK]]])
+    assert probes.probe_retired({}, dict(ctx), c)[0] == "done"
+    # gone upstream but not deprecated -> wrong
+    _fake_cypher(monkeypatch, [[["S1", False, 5, 5, NP_LINK_ENC]]])
+    state, detail = probes.probe_retired({}, dict(ctx), c)
+    assert state == "in_progress" and "no longer serves male-cns:v0.9" in detail
+    # upstream unknown (no token) -> not judged
+    _fake_cypher(monkeypatch, [[["S1", True, 5, 5, NP_LINK]]])
+    assert probes.probe_retired({}, {"_neuprint_datasets": None}, c)[0] == "done"
 
 
 def test_store_probe_as_live_probe_runs_against_pdb(monkeypatch):
