@@ -228,10 +228,10 @@ connectomes:
     # Nerve Cord (Azevedo et al. 2024), loaded beside the older manual CATMAID
     # tracing (DataSet Maniates_Selvin2020, not tracked here). Load design:
     # Management FANC/v1816/README.md; typing: connectome-curation datasets/fanc.
-    # The load job creates the DataSet, Site and cells in the KB. How the 594,832
-    # edges get in isn't settled; n2n assumes the usual route (an OWL built here
-    # and loaded by the release's connectome-movers step). Nothing in the KB or
-    # PDB yet (checked 2026-12-02).
+    # The load job creates the DataSet, Site and cells in the KB. n2n takes the
+    # usual route: cli/fanc.py builds data_owl/connectome_fanc.owl.gz (893,707
+    # edges at >= 2 synapses, glia excluded; #47) and the release loads it
+    # (vfb-k8s #206). FANC's published 594,832 is the same data at >= 3.
     version: "1816"
     vfb_dataset: FANC1816
     vfb_site: FANC_v1816
