@@ -14,23 +14,37 @@ FANC's own *_countthresh3.parquet is the same data cut at >= 3, and the pair sum
 here reproduce it exactly at that threshold (594,832 edges between annotated neurons).
 
 The Site also cross-references FANC's glia (each depicted by its nucleus); they are
-left out, since their segments are unproofread and get no connectivity in VFB.
+left out, since their segments are unproofread and get no connectivity in VFB. Glia
+may be typed to any subclass of adult glial cell (e.g. astrocyte-like), and the KB's
+Class nodes carry no FBbt hierarchy, so the subclasses are read from the PDB.
 """
 from vfb_connectomics_import.connectivity.cli._common import (
     base_parser, load_pair_weights_file, write_output)
 from vfb_connectomics_import.connectivity.core import ConnectomicsImport
+from vfb_connect.neo.neo4j_tools import Neo4jConnect
 
 BUCKET = "https://storage.googleapis.com/lee-lab_female-adult-nerve-cord"
 PER_NEUROPIL = "synapses_nov2022_human_readable_connectioncountsperneuropil.parquet"
 GLIA = "FBbt_00100497"          # adult glial cell
+PDB = "http://pdb.virtualflybrain.org"
+
+
+def glia_classes():
+    """FBbt short_forms of adult glial cell and all its subclasses, from the PDB."""
+    q = ('MATCH (c:Class)-[:SUBCLASSOF*0..]->(:Class {short_form:"%s"}) '
+         'RETURN collect(DISTINCT c.short_form)' % GLIA)
+    classes = Neo4jConnect(PDB, "neo4j", "vfb").commit_list([q])[0]["data"][0]["row"][0]
+    if GLIA not in classes:
+        raise RuntimeError(f"could not read the subclasses of {GLIA} from {PDB}")
+    return classes
 
 
 def neuron_accessions(ci, site, dataset=None):
-    """Root ids cross-referenced to the Site, glia excluded."""
+    """Root ids cross-referenced to the Site, glia (of any subtype) excluded."""
     ds = ('MATCH (n)-[:has_source]->(:DataSet {short_form:"%s"}) ' % dataset) if dataset else ""
     q = (ds + 'MATCH (n:Individual)-[a:database_cross_reference|hasDbXref]->(:Site {short_form:"%s"}) '
-         'WHERE NOT (n)-[:INSTANCEOF]->(:Class {short_form:"%s"}) '
-         'RETURN DISTINCT a.accession[0] AS accession' % (site, GLIA))
+         'WHERE NONE(t IN [(n)-[:INSTANCEOF]->(c:Class) | c.short_form] WHERE t IN %s) '
+         'RETURN DISTINCT a.accession[0] AS accession' % (site, glia_classes()))
     rows = ci.vc.nc.commit_list([q])
     return [r["row"][0] for r in rows[0]["data"]] if rows else []
 
