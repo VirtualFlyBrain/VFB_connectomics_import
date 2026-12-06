@@ -108,6 +108,32 @@ def test_typing_and_rois(monkeypatch):
         "unknown", "no roi_dataset in manifest")
 
 
+def test_nblast(monkeypatch):
+    c = {"vfb_site": "S"}
+    _fake_cypher(monkeypatch, [[[1000, 999]]])
+    state, detail = probes.probe_nblast({}, {}, c)
+    assert state == "done" and "in PDB" in detail
+    _fake_cypher(monkeypatch, [[[1000, 500]]])
+    assert probes.probe_nblast({}, {}, c)[0] == "in_progress"
+    _fake_cypher(monkeypatch, [[[1000, None]]])
+    assert probes.probe_nblast({}, {}, c)[0] == "not_started"
+    _fake_cypher(monkeypatch, [[[0, None]]])
+    assert probes.probe_nblast({}, {}, c)[0] == "not_started"
+
+
+def test_nblast_fill_and_live_share_one_query(monkeypatch):
+    calls = []
+
+    def fake(ctx, store, q, params=None):
+        calls.append(store)
+        return [[10, 10]]
+    monkeypatch.setattr(probes, "_cypher", fake)
+    ctx, c = {}, {"vfb_site": "S"}
+    assert probes.run_fill({"type": "nblast"}, ctx, c, "nblast")[0] == "done"
+    assert probes.run_live({"type": "nblast"}, ctx, c, "nblast")[0] is True
+    assert calls == ["pdb"]
+
+
 def test_retired(monkeypatch):
     c = {"vfb_site": "S2"}
     _fake_cypher(monkeypatch, [[]])
