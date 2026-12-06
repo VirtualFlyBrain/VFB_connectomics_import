@@ -1022,6 +1022,42 @@ def probe_typing(cfg, ctx, connectome, stage_id=None):
     return "done", detail
 
 
+_NBLAST_Q = ("MATCH (:Site {short_form:$sf})<-[:database_cross_reference]-(n:Individual) "
+             "WHERE NOT n:Deprecated "
+             "OPTIONAL MATCH (n)<-[:depicts]-()-[r:in_register_with]->() WHERE r.swc IS NOT NULL "
+             "WITH n, count(r) AS k WHERE k > 0 "
+             "RETURN count(n), "
+             "sum(CASE WHEN (n)-[:has_similar_morphology_to]-() THEN 1 ELSE 0 END)")
+
+
+def probe_nblast(cfg, ctx, connectome, stage_id=None):
+    """NBLAST: share of the Site's skeletonised neurons (a registered swc) with at
+    least one has_similar_morphology_to edge.
+
+    Defaults to PDB: the scores come from VFB_similarity_import's Jenkins TSVs and
+    are added to PDB by the release's polishing step, never curated in the KB. Says
+    whether each neuron has been scored, not whether its score is from its current
+    skeleton.
+    """
+    store = cfg.get("store", "pdb")
+    sf = _store_site(connectome, store)
+    # The fill and live probes ask the same question of PDB: ask it once.
+    key = ("_nblast", store, sf)
+    if key not in ctx:
+        ctx[key] = _cypher(ctx, store, _NBLAST_Q, {"sf": sf})[0]
+    n, scored = ctx[key]
+    where = store.upper()
+    if not n:
+        return "not_started", "no neurons with a skeleton for Site %s in %s" % (sf, where)
+    detail = "%d of %d skeletonised neurons have NBLAST scores in %s (%s)" % (
+        scored or 0, n, where, _pct(scored or 0, n))
+    if not scored:
+        return "not_started", detail
+    if scored / n < float(cfg.get("min_fraction", 0.99)):
+        return "in_progress", detail
+    return "done", detail
+
+
 _RETIRED_Q = ("MATCH (t:Site {short_form:$sf}) "
               "MATCH (old:Site)-[:term_replaced_by*1..8]->(t) "
               "OPTIONAL MATCH (old)<-[:database_cross_reference]-(n:Individual) "
@@ -1115,10 +1151,11 @@ _FILL = {
     "rois": probe_rois,
     "typing": probe_typing,
     "retired": probe_retired,
+    "nblast": probe_nblast,
 }
 
 # Fill probes that can also be a cell's live probe, run against PDB.
-_STORE_PROBES = ("images", "rois", "typing", "retired")
+_STORE_PROBES = ("images", "rois", "typing", "retired", "nblast")
 
 
 def run_fill(cfg, ctx, connectome, stage_id):
