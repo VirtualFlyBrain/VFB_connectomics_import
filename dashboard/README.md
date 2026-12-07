@@ -61,7 +61,7 @@ measured against the current Site, not the source (see below).
 | Type | Checks | Notes |
 |---|---|---|
 | `owl_file` | which release a built OWL is from, against the current one | reads the header of a repo file (`path:`), a remote file (`url:`) or the newest data-server match (`match:`). See below. Used for n→n and n→r |
-| `images` | share of the Site's neurons with a registered skeleton or mesh, and a HEAD request for the files of a random sample of 10 of those neurons on the data server (a neuron passes if any of its registered files is served: KB registers some neurons to templates they have no file for) | **Skeletons / Meshes**. Done at ≥ 99% imaged with every sampled neuron served (`min_fraction`, `sample`) |
+| `images` | share of the Site's neurons with a registered skeleton or mesh, and a HEAD request for the files of a random sample of 10 of those neurons on the data server (a neuron passes if any of its registered files is served: male-CNS neurons are registered to both templates but many have files for only one; see IMG-2 in [`docs/ISSUES.md`](../docs/ISSUES.md)) | **Skeletons / Meshes**. Done at ≥ 99% imaged with every sampled neuron served (`min_fraction`, `sample`) |
 | `rois` | individuals in the connectome's ROI DataSet (`roi_dataset`, e.g. `Berg2025aroi`) | **ROIs loaded** |
 | `typing` | share of the Site's neurons with an FBbt type other than neuron / adult neuron / larval neuron (the connectome-curation records) | **FBbt annotations**. Done at ≥ 90% (`min_fraction`) |
 | `nblast` | share of the Site's neurons with a registered skeleton (`swc`) that have at least one `has_similar_morphology_to` edge | **NBLAST scores**. Done at ≥ 99% (`min_fraction`). Queries **PDB** by default: the scores are made by [VFB_similarity_import](https://github.com/VirtualFlyBrain/VFB_similarity_import) on Jenkins and added to PDB by the release's polishing step, so they never pass through the KB. Says whether each neuron has *been* scored, not whether the score is from its current skeleton (a rerun after an SWC change doesn't show) |
@@ -72,7 +72,7 @@ measured against the current Site, not the source (see below).
 | `neuprint_upstream` | is a newer version available upstream | *update* probe; needs `NEUPRINT_TOKEN` env |
 | `gcs_versions` | newer version folder in a public GCS bucket | *update* probe; tokenless (BANC, FANC) |
 | `codex_version` | the version [FlyWire Codex](https://codex.flywire.ai/) serves for `dataset:` (e.g. `FAFB`), read from the dataset tiles on its public home page | *update* probe (FlyWire). Codex's API needs a Google sign-in and the page shows only the served version, not a list |
-| `pdb_cypher` | is it live in PDB right now | *live* probe (and a *fill* probe for neurons, and for CATMAID n→n, which each release builds from the live server). Uses a stage-aware default query, or a `query:` you supply |
+| `pdb_cypher` | is it live in PDB right now | *live* probe (and the *fill* probe for CATMAID n→n, which each release builds from the live server). Uses a stage-aware default query, or a `query:` you supply |
 | `kb_dataset` | does this version's `Site` exist in the **KB**, flagged `is_data_source`, with one `DataSet` the source of all its neurons? | *fill* probe for the **Dataset record** column (all rows). See below. Needs `KB_USER`/`KB_PASSWORD` |
 | `pdb_dataset` | the same check against **PDB** | not used at present: the record is curated in the KB, and the `live:` dot covers PDB |
 | `kb_cypher` | is it curated in the KB right now | *fill* probe for cells where "done" ≠ "live", e.g. neurons loaded but not yet released |
@@ -237,7 +237,7 @@ curl -s -X POST https://pdb.virtualflybrain.org/db/data/transaction/commit \
 
 This dashboard answers "how far has each connectome got?". It does **not** check whether
 what was built is *right* — a cell is green when the artifact exists, regardless of its
-contents. Known correctness defects are tracked in [`../ISSUES.md`](../ISSUES.md).
+contents. Known correctness defects are tracked in [`docs/ISSUES.md`](../docs/ISSUES.md).
 
 Some of those are automatable and could become probes later (e.g. sampling served
 `volume_man.obj` sizes and flagging a connectome whose meshes are too large to display —
@@ -251,7 +251,7 @@ before extending the version/live logic.
 
 For the *identity and curation* rules these mechanics sit on top of — root IDs as versions
 rather than identities, why curation is re-derived rather than carried, when an image can be
-reused, what `term_replaced_by` is for — see **[`../VERSIONING.md`](../VERSIONING.md)**.
+reused, what `term_replaced_by` is for — see **[`docs/VERSIONING.md`](../docs/VERSIONING.md)**.
 That file also records the traps that produced wrong answers here (mtime as a version
 signal; KB vs PDB short_form spelling; matching Templates by `label`).
 
@@ -264,7 +264,7 @@ The mechanics that matter for the dashboard:
   the `is_data_source` flag move from the old Site to the new one, marking it the
   authoritative source. → The most reliable "what version is live now" signal is the
   Site carrying `is_data_source` / the `Connectome` label, **not** merely any Site
-  whose short_form exists. (v2 should query for that flag rather than guess short_forms.)
+  whose short_form exists, which is what `kb_dataset` checks.
 - **Old → new is linked** by a `term_replaced_by` edge — that's the upgrade chain.
 - **Connectivity and images are replaced** with edges from the new data for neurons
   that are not deprecated. Deprecated neurons keep resolvable IDs but are excluded
