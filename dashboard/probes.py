@@ -1025,12 +1025,16 @@ _IMAGE_SAMPLE_Q = ("MATCH (:Site {short_form:$sf})<-[:database_cross_reference]-
                    "WHERE NOT n:Deprecated WITH n ORDER BY rand() LIMIT 200 "
                    "MATCH (n)<-[:depicts]-()-[r:in_register_with]->() "
                    "WHERE r.swc IS NOT NULL OR r.obj IS NOT NULL "
-                   "RETURN r.obj, r.swc LIMIT $k")
+                   "WITH n, collect([r.obj, r.swc]) AS files "
+                   "RETURN n.short_form, files LIMIT $k")
 
 
 def probe_images(cfg, ctx, connectome, stage_id=None):
     """Skeletons / meshes: share of the Site's neurons with a registered swc or obj,
-    plus a HEAD check of a random sample of those files on the data server.
+    plus a HEAD check of the files of a random sample of those neurons on the
+    data server. A neuron passes if any of its registered files is served: in the
+    KB a neuron can be registered to templates it has no file for (male-CNS
+    neurons are registered to both the brain and the VNC template).
 
       no neurons, or none imaged                -> not_started
       >= min_fraction imaged and samples served -> done
@@ -1047,16 +1051,20 @@ def probe_images(cfg, ctx, connectome, stage_id=None):
     detail = "%d of %d neurons imaged in %s (%s)" % (img, n, where, _pct(img, n))
     k = int(cfg.get("sample", 10))
     missing = []
-    for obj, swc in _cypher(ctx, store, _IMAGE_SAMPLE_Q, {"sf": sf, "k": k}):
-        url = _first_url(obj) or _first_url(swc)
-        if url and not _url_exists(url):
-            missing.append(url)
+    sampled = 0
+    for short_form, files in _cypher(ctx, store, _IMAGE_SAMPLE_Q, {"sf": sf, "k": k}):
+        urls = [u for u in (_first_url(obj) or _first_url(swc) for obj, swc in files) if u]
+        if not urls:
+            continue
+        sampled += 1
+        if not any(_url_exists(u) for u in urls):
+            missing.append(urls[0])
     if missing:
-        return "in_progress", "%s; %d of %d sampled files missing on the data server, e.g. %s" % (
-            detail, len(missing), k, missing[0])
+        return "in_progress", ("%s; %d of %d sampled neurons have no file on the data server, "
+                               "e.g. %s" % (detail, len(missing), sampled, missing[0]))
     if img / n < float(cfg.get("min_fraction", 0.99)):
         return "in_progress", detail
-    return "done", "%s; %d sampled files served" % (detail, k)
+    return "done", "%s; files served for %d sampled neurons" % (detail, sampled)
 
 
 _ROI_Q = ("MATCH (:DataSet {short_form:$ds})<-[:has_source]-(i:Individual) "
