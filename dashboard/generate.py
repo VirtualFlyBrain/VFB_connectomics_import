@@ -89,9 +89,13 @@ def evaluate(manifest, ctx):
             spec = (c.get("stages") or {}).get(sid) or {}
             state, detail = probes.run_fill(spec.get("fill"), ctx, c, sid)
             if state == "done" and spec.get("update"):
-                needs, udet = probes.run_update(spec["update"], ctx, c)
+                needs, udet = probes.run_update(spec["update"], ctx, c, sid)
                 if needs:
-                    state, detail = "needs_update", udet
+                    state, detail = "needs_update", udet + "; " + detail
+                elif udet:
+                    # Say what the upstream check found (or why it was skipped),
+                    # so a silently skipped check shows in the tooltip.
+                    detail += "; upstream: " + udet
             live, ldet = probes.run_live(spec.get("live"), ctx, c, sid)
             cells[sid] = {
                 "state": state,

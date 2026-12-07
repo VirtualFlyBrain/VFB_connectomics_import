@@ -34,7 +34,8 @@ Fill: 🟩 done for the current release · 🟧 needs update · 🟥 in progress
 Dot: 🔵 / ● live now · ⚪ / ○ done but **not live yet**.
 
 So 🟩● = live; 🟩○ = done (built, or curated in the KB) but not yet in the running
-release; 🟧 = built from an older release, or a newer upstream version exists.
+release; 🟧 = built from an older release than the current Site, or (Dataset record
+only) a newer version exists upstream with no Site yet.
 
 ## The one file you edit: `connectomes.yaml`
 
@@ -45,11 +46,14 @@ manifest holds only stable identity facts plus, per stage-cell, *how to check it
 Each cell can define up to three probes:
 
 ```yaml
-n2n:
-  fill:   {type: owl_file, path: src/.../data_owl/connectome_manc.owl.gz} # colour
+dataset:
+  fill:   {type: kb_dataset}                           # colour
   update: {type: neuprint_upstream}                    # -> orange if newer upstream
   live:   {type: pdb_cypher}                           # -> the dot
 ```
+
+Only the **Dataset record** cell has an `update:` probe. Every other cell is
+measured against the current Site, not the source (see below).
 
 ### Probe types
 
@@ -65,8 +69,8 @@ n2n:
 | `neuprint_upstream` | is a newer version available upstream | *update* probe; needs `NEUPRINT_TOKEN` env |
 | `gcs_versions` | newer version folder in a public GCS bucket | *update* probe; tokenless (BANC) |
 | `pdb_cypher` | is it live in PDB right now | *live* probe (and a *fill* probe for neurons, and for CATMAID n→n, which each release builds from the live server). Uses a stage-aware default query, or a `query:` you supply |
-| `pdb_dataset` | does this version's `Site` (+ `DataSet`) record exist in **PDB**, and is it flagged `is_data_source`? | *fill* probe for the **Dataset record** column, as *published* |
-| `kb_dataset` | same three-state check against the **KB** | *fill* probe for **Dataset record**. Prefer this — see below. Needs `KB_USER`/`KB_PASSWORD` |
+| `kb_dataset` | does this version's `Site` exist in the **KB**, flagged `is_data_source`, with one `DataSet` the source of all its neurons? | *fill* probe for the **Dataset record** column (all rows). See below. Needs `KB_USER`/`KB_PASSWORD` |
+| `pdb_dataset` | the same check against **PDB** | not used at present: the record is curated in the KB, and the `live:` dot covers PDB |
 | `kb_cypher` | is it curated in the KB right now | *fill* probe for cells where "done" ≠ "live", e.g. neurons loaded but not yet released |
 | `owl_index`, `repo_glob`, `jenkins` | file on the data server / in the repo; Jenkins job state | not used at present |
 | `manual` | a fixed `state:` | last resort — **will drift**, avoid |
@@ -96,20 +100,42 @@ switch the resolution off.
 
 ### The `dataset` column
 
-`pdb_dataset` distinguishes three states, which matters because VFB versioning
-moves the `Connectome` label and `is_data_source` flag onto each new release's Site:
+`kb_dataset` checks the current Site in the KB. VFB versioning moves the
+`Connectome` label and `is_data_source` flag onto each new release's Site, and a
+connectome Site has no direct edge to its `DataSet`: the link is through the
+neurons (`database_cross_reference` → Site, `has_source` → DataSet). So:
 
 | Result | State |
 |---|---|
 | no `Site` with that `short_form` | ⬜ not started |
 | `Site` exists but `is_data_source` unset | 🟥 in progress — record built, not yet the current source |
-| `Site` exists and is flagged | 🟩 done |
+| no one `DataSet` is the `has_source` of every non-deprecated neuron on the Site, or some neurons have none | 🟥 in progress |
+| the manifest names a `DataSet` (`kb_dataset` / `vfb_dataset`) and it isn't that covering one | 🟥 in progress |
+| otherwise | 🟩 done; the tooltip names the DataSet, and any others the neurons also carry |
 
-It reads `vfb_site`, plus `vfb_dataset` when present (absent → reported in the
-tooltip, never counted as a failure). Note PDB returns `is_data_source` as a
-single-element **list** (`[True]`), which the probe normalises.
+DataSet and pub nodes cross-referenced to the Site (CATMAID) are not counted as
+neurons. A Site with no neurons yet is judged on the Site, plus the named
+DataSet's existence. CATMAID Sites have one DataSet per paper: give them
+`single_dataset: false`, which only asks that every neuron has some DataSet.
+Note PDB returns `is_data_source` as a single-element **list** (`[True]`), which
+the probe normalises.
 
-**Use `kb_dataset`, not `pdb_dataset`, while a version is in preparation.**
+**A newer version upstream.** Only the dataset cell checks the source. When the
+source has a version newer than the current Site, it alone turns 🟧, with "no Site
+for it in the KB yet"; the rest of the row is unaffected, since nothing can be
+built for a version VFB has no Site for. Once the new Site is created in the KB
+and linked by `term_replaced_by`, the chain follows it: the dataset cell reports
+on the new Site, and every other cell is measured against it. Work done for the
+old Site but not yet for the new one turns 🟧: for the built files (n→n, n→r) from
+the Site their header records; for the per-Site probes (neurons loaded, `images`,
+`typing`, `nblast`, `nt_predictions`) by rerunning the same check on the previous
+Site (one `term_replaced_by` step back) whenever the new Site's result is ⬜ or 🟥,
+and turning 🟧 if it was 🟩 there. The tooltip gives both results. ROIs loaded
+reads a fixed `roi_dataset`, so it does not change with the Site. FlyWire and CATMAID
+have no upstream check. The tooltip always gives the upstream result, including
+"skipped" when the check couldn't run.
+
+**Why the KB, not PDB.**
 Creating the `Site`/`DataSet` nodes is a *curation* step that happens in the KB;
 PDB only catches up at the next release. Probing PDB for a target version that has
 been built but not released returns ⬜ not started — i.e. claims nobody began work
@@ -157,8 +183,8 @@ The version-IRI parser is kept in step with `connectivity/provenance.py` by
 
 `version` is the version being **targeted** (now taken from the current Site). The
 update probes (`gcs_versions`, `neuprint_upstream`) compare upstream against
-`built_version` when it is present, falling back to `version`. Keep it only for a cell
-whose artifact cannot record its release.
+`built_version` when it is present, falling back to `version`. No connectome sets it
+at present; leave it unset so the dataset cell compares against the current Site.
 
 ## Common edits
 
