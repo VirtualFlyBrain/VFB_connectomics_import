@@ -680,27 +680,48 @@ def _truthy(v):
     return bool(v)
 
 
+_NEURON_DS_Q = ("MATCH (:Site {short_form:$sf})<-[:database_cross_reference]-(n:Individual) "
+                "WHERE NOT n:Deprecated AND NOT n:DataSet AND NOT n:pub "
+                "OPTIONAL MATCH (n)-[:has_source]->(d:DataSet) "
+                "WITH n, collect(DISTINCT d.short_form) AS ds "
+                "UNWIND CASE WHEN ds = [] THEN [null] ELSE ds END AS d "
+                "RETURN d, count(n) ORDER BY count(n) DESC")
+_NEURON_N_Q = ("MATCH (:Site {short_form:$sf})<-[:database_cross_reference]-(n:Individual) "
+               "WHERE NOT n:Deprecated AND NOT n:DataSet AND NOT n:pub "
+               "RETURN count(n)")
+
+
 def _dataset_record_probe(ctx, connectome, store, url_key, site_key, ds_key,
-                          headers=None):
+                          headers=None, single=True):
     """Shared implementation of the 'Dataset record' stage check.
 
     Per VFB versioning (https://virtualflybrain.org/docs/data/em/versioning/)
     each release is a NEW Site, and the `Connectome` label + `is_data_source`
-    flag MOVE to it when it becomes authoritative. So there are three states
-    worth distinguishing, not two:
+    flag MOVE to it when it becomes authoritative. The cell is:
 
-      no Site at all                  -> not_started
-      Site exists, is_data_source set  -> done
-      Site exists, flag NOT set        -> in_progress (record built, not yet
-                                         the current source for this release)
+      no Site at all                                   -> not_started
+      Site exists, is_data_source unset                -> in_progress
+      Site has neurons, but no DataSet is the
+        has_source of every one of them                -> in_progress
+      a DataSet named in the manifest is missing, or
+        does not cover the Site's neurons              -> in_progress
+      otherwise                                        -> done
+
+    Connectome Sites have no direct edge to their DataSet: the link is through
+    the neurons (Individual -database_cross_reference-> Site, and
+    Individual -has_source-> DataSet), so that is what is checked. DataSet and
+    pub nodes cross-referenced to the Site (CATMAID) are not neurons and are
+    left out. A DataSet
+    named in the manifest is an extra assertion, not required. A Site with no
+    neurons yet (the record can come first) is judged on the Site alone, plus
+    the named DataSet's existence if there is one. With single=False
+    (`single_dataset: false`: CATMAID, one DataSet per paper) every neuron
+    needs a DataSet but no one DataSet has to cover them all.
 
     Runs against either store. KB and PDB do NOT share short_form spelling —
     the KB writes e.g. `male-cns_v1_0` and PDB publishes it as `male_cns_v1_0`
     — so each store gets its own manifest key, falling back to the PDB one when
     a connectome does not need to distinguish them.
-
-    The DataSet node is only checked when the manifest supplies a dataset name;
-    an absent field is reported, never treated as a failure.
     """
     site = connectome.get(site_key) or connectome.get("vfb_site")
     if not site:
@@ -708,10 +729,12 @@ def _dataset_record_probe(ctx, connectome, store, url_key, site_key, ds_key,
     url = ctx.get(url_key)
     if not url:
         return "unknown", "no %s configured in manifest meta" % url_key
-    ds = connectome.get(ds_key) or connectome.get("vfb_dataset")
-    stmts = [{"statement": _SITE_Q, "parameters": {"sf": site}}]
-    if ds:
-        stmts.append({"statement": _DS_Q, "parameters": {"df": ds}})
+    named = connectome.get(ds_key) or connectome.get("vfb_dataset")
+    stmts = [{"statement": _SITE_Q, "parameters": {"sf": site}},
+             {"statement": _NEURON_DS_Q, "parameters": {"sf": site}},
+             {"statement": _NEURON_N_Q, "parameters": {"sf": site}}]
+    if named:
+        stmts.append({"statement": _DS_Q, "parameters": {"df": named}})
     try:
         res = _post_json(url, {"statements": stmts}, headers=headers)
     except Exception as e:                # noqa: BLE001
@@ -720,42 +743,77 @@ def _dataset_record_probe(ctx, connectome, store, url_key, site_key, ds_key,
         return "unknown", "%s query error: %s" % (store, res["errors"])
 
     results = res.get("results") or []
-    rows = (results[0].get("data") if results else None) or []
-    if not rows:
+
+    def rows(i):
+        try:
+            return [list(r.get("row") or []) for r in (results[i].get("data") or [])]
+        except (IndexError, AttributeError):
+            return None
+
+    site_rows, ds_rows, n_rows = rows(0), rows(1), rows(2)
+    if not site_rows:
         return "not_started", "no Site '%s' in %s yet" % (site, store)
-    row = list(rows[0].get("row") or [])
-    if len(row) < 2:
+    if len(site_rows[0]) < 2 or ds_rows is None or not n_rows:
         # Response shape changed under us — say "unknown" rather than silently
         # reporting every connectome as in_progress.
         return "unknown", ("unexpected %s response shape for Site '%s'"
                            % (store, site))
-    conn, flag = row[0], row[1]
+    conn, flag = site_rows[0][0], site_rows[0][1]
 
-    if ds:
-        try:
-            ds_count = results[1]["data"][0]["row"][0]
-        except (IndexError, KeyError, TypeError):
-            ds_count = None
-        if ds_count == 0:
-            return "in_progress", ("Site '%s' present in %s but DataSet '%s' missing"
-                                   % (site, store, ds))
-        ds_note = "DataSet %s present" % ds
-    else:
-        ds_note = "DataSet not checked (no dataset name in manifest)"
-
+    problems, notes = [], []
     if not _truthy(flag):
-        return "in_progress", ("Site '%s' exists in %s but is_data_source is unset "
-                               "— not yet the current source; %s"
-                               % (site, store, ds_note))
-    extra = "" if _truthy(conn) else "; warning: no Connectome label"
-    return "done", ("Site '%s' is current data source in %s; %s%s"
-                    % (site, store, ds_note, extra))
+        problems.append("is_data_source unset — not yet the current source")
+
+    # (DataSet or None, neuron count); None counts neurons with no DataSet.
+    counts = [(r[0], r[1] or 0) for r in ds_rows if len(r) >= 2]
+    no_ds = sum(n for d, n in counts if d is None)
+    by_ds = [(d, n) for d, n in counts if d is not None]
+    total = n_rows[0][0] or 0
+    covering = [d for d, n in by_ds if n == total]
+    if not total:
+        notes.append("no neurons yet")
+        if named:
+            try:
+                named_n = results[3]["data"][0]["row"][0]
+            except (IndexError, KeyError, TypeError):
+                named_n = None
+            if named_n == 0:
+                problems.append("DataSet '%s' missing" % named)
+            elif named_n:
+                notes.append("DataSet %s present" % named)
+    else:
+        if no_ds:
+            problems.append("%d neurons have no DataSet" % no_ds)
+        if single and not covering:
+            problems.append("no DataSet is the source of every neuron (%s)"
+                            % ", ".join("%s: %d" % dn for dn in by_ds[:4]))
+        if named and named not in covering:
+            got = dict(by_ds).get(named, 0)
+            problems.append("manifest DataSet '%s' is the source of %d neurons"
+                            % (named, got))
+        if not single:
+            notes.append("%d neurons across %d DataSets" % (total, len(by_ds)))
+        elif covering:
+            notes.append("DataSet %s is the source of all %d neurons"
+                         % ("/".join(covering), total))
+        extra = [(d, n) for d, n in by_ds if d not in covering]
+        if single and extra:
+            notes.append("also: " + ", ".join("%s on %d" % dn for dn in extra[:4]))
+    if not _truthy(conn):
+        notes.append("warning: no Connectome label")
+
+    detail = "Site '%s' in %s" % (site, store)
+    if problems:
+        return "in_progress", "%s: %s; %s" % (detail, "; ".join(problems),
+                                              "; ".join(notes))
+    return "done", "%s is current data source; %s" % (detail, "; ".join(notes))
 
 
 def probe_pdb_dataset(cfg, ctx, connectome, stage_id=None):
     """'Dataset record' as PUBLISHED — the record is live in the current release."""
     return _dataset_record_probe(ctx, connectome, "PDB", "pdb_tx_url",
-                                 "vfb_site", "vfb_dataset")
+                                 "vfb_site", "vfb_dataset",
+                                 single=cfg.get("single_dataset", True))
 
 
 def probe_kb_dataset(cfg, ctx, connectome, stage_id=None):
@@ -774,7 +832,8 @@ def probe_kb_dataset(cfg, ctx, connectome, stage_id=None):
     if not headers:
         return "unknown", "KB_USER / KB_PASSWORD not set — cannot check the KB"
     return _dataset_record_probe(ctx, connectome, "KB", "kb_tx_url",
-                                 "kb_site", "kb_dataset", headers=headers)
+                                 "kb_site", "kb_dataset", headers=headers,
+                                 single=cfg.get("single_dataset", True))
 
 
 # --------------------------------------------------------------------------- #
@@ -1225,16 +1284,23 @@ _UPDATE = {
 }
 
 
-def run_update(cfg, ctx, connectome):
+def run_update(cfg, ctx, connectome, stage_id=None):
     if not cfg:
         return None, ""
     fn = _UPDATE.get(cfg.get("type"))
     if not fn:
         return None, ""
-    try:
-        needs, detail = fn(cfg, ctx, connectome)
-    except Exception as e:                # noqa: BLE001
-        return None, _scrub("update probe error: %s" % e)
+    # Several cells of a row can ask the same upstream question: ask it once.
+    key = ("_update", json.dumps(cfg, sort_keys=True), connectome.get("label"),
+           _built_version(connectome))
+    if key not in ctx:
+        try:
+            ctx[key] = fn(cfg, ctx, connectome)
+        except Exception as e:                # noqa: BLE001
+            ctx[key] = (None, "update probe error: %s" % e)
+    needs, detail = ctx[key]
+    if needs and stage_id == "dataset":
+        detail += "; no Site for it in the KB yet"
     return needs, _scrub(detail)
 
 

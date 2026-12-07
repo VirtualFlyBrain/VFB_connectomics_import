@@ -230,3 +230,73 @@ def test_nt_predictions(monkeypatch):
     assert probes.probe_nt_predictions({}, {}, c)[0] == "not_started"
     _fake_cypher(monkeypatch, [[[0, None]]])
     assert probes.probe_nt_predictions({}, {}, c)[0] == "not_started"
+
+
+def _fake_post(monkeypatch, site_row, ds_rows, total, named_count=None):
+    """Stub _post_json with the dataset-record probe's statements, in order."""
+    def res(rows):
+        return {"data": [{"row": r} for r in rows]}
+
+    results = [res([site_row] if site_row else []), res(ds_rows), res([[total]])]
+    if named_count is not None:
+        results.append(res([[named_count]]))
+    monkeypatch.setattr(probes, "_post_json",
+                        lambda *a, **k: {"results": results, "errors": []})
+
+
+def _ds(cfg=None, c=None):
+    c = c or {"vfb_site": "S"}
+    return probes.probe_pdb_dataset(cfg or {}, {"pdb_tx_url": "u"}, c)
+
+
+def test_dataset_record_one_dataset_covers_all(monkeypatch):
+    _fake_post(monkeypatch, [True, [True]], [["D1", 10], ["D0", 4]], 10)
+    state, detail = _ds()
+    assert state == "done" and "D1 is the source of all 10" in detail
+    assert "D0 on 4" in detail
+
+
+def test_dataset_record_problems(monkeypatch):
+    _fake_post(monkeypatch, None, [], 0)
+    assert _ds()[0] == "not_started"
+    _fake_post(monkeypatch, [True, None], [["D1", 10]], 10)
+    assert "is_data_source unset" in _ds()[1]
+    # Split across DataSets with no overlap: none covers every neuron.
+    _fake_post(monkeypatch, [True, True], [["D1", 6], ["D2", 4]], 10)
+    state, detail = _ds()
+    assert state == "in_progress" and "no DataSet is the source" in detail
+    _fake_post(monkeypatch, [True, True], [["D1", 9], [None, 1]], 10)
+    assert "1 neurons have no DataSet" in _ds()[1]
+    # The manifest's DataSet must be the covering one.
+    _fake_post(monkeypatch, [True, True], [["D1", 10]], 10, named_count=1)
+    state, detail = _ds(c={"vfb_site": "S", "vfb_dataset": "D2"})
+    assert state == "in_progress" and "'D2' is the source of 0" in detail
+
+
+def test_dataset_record_no_neurons_yet(monkeypatch):
+    _fake_post(monkeypatch, [True, True], [], 0, named_count=1)
+    state, detail = _ds(c={"vfb_site": "S", "vfb_dataset": "D"})
+    assert state == "done" and "no neurons yet" in detail
+    _fake_post(monkeypatch, [True, True], [], 0, named_count=0)
+    assert _ds(c={"vfb_site": "S", "vfb_dataset": "D"})[0] == "in_progress"
+
+
+def test_dataset_record_several_datasets(monkeypatch):
+    _fake_post(monkeypatch, [True, True], [["D1", 6], ["D2", 4]], 10)
+    state, detail = _ds({"single_dataset": False})
+    assert state == "done" and "10 neurons across 2 DataSets" in detail
+
+
+def test_update_asked_once_and_dataset_note(monkeypatch):
+    calls = []
+
+    def fake(cfg, ctx, c):
+        calls.append(1)
+        return True, "upstream v2 available (built from v1)"
+    monkeypatch.setitem(probes._UPDATE, "fake", fake)
+    ctx, c = {}, {"label": "X", "version": "1"}
+    needs, detail = probes.run_update({"type": "fake"}, ctx, c, "dataset")
+    assert needs and detail.endswith("no Site for it in the KB yet")
+    needs, detail = probes.run_update({"type": "fake"}, ctx, c, "n2n")
+    assert needs and "no Site" not in detail
+    assert calls == [1]

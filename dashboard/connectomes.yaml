@@ -31,9 +31,12 @@
 #   neuprint_upstream- newer version upstream? (needs NEUPRINT_TOKEN env)
 #   gcs_versions     - newer version folder in a public GCS bucket? (BANC)
 #   pdb_cypher       - query PDB; nonzero result -> live in current release
-#   pdb_dataset      - this version's Site/DataSet record PUBLISHED in PDB?
+#   pdb_dataset      - as kb_dataset, against PDB (unused)
 #   kb_cypher        - query the KB; nonzero -> curated (done) even if unreleased
-#   kb_dataset       - this version's Site/DataSet record CURATED in the KB?
+#   kb_dataset       - this version's Site CURATED in the KB, flagged as the data
+#                      source, with one DataSet the source of all its neurons
+#                      (single_dataset: false for CATMAID). With an update: probe
+#                      it turns orange when upstream has a newer version
 #   owl_index, repo_glob, jenkins, manual - older probes, unused here (manual
 #                      WILL drift — avoid)
 # The four KB probes (images, rois, typing, retired) take store: kb (default) or pdb, and as
@@ -75,7 +78,7 @@ meta:
 # Matrix columns, left to right. Add a stage anytime — the generator just
 # iterates this list, so a new column is one line here + a probe per connectome.
 stages:
-  - {id: dataset, label: "Dataset record"}      # Site + DataSet KB nodes exist (earliest step)
+  - {id: dataset, label: "Dataset record"}      # Site + DataSet in the KB (earliest step); orange if upstream is newer
   - {id: neurons, label: "Neurons loaded"}
   - {id: skel,    label: "Skeletons / Meshes"}
   - {id: rois,    label: "ROIs loaded"}
@@ -106,7 +109,10 @@ connectomes:
     stages:
       # Curated in the KB (v1.0 Site is already the data source there); the live
       # dot is what reports whether it has reached PDB.
-      dataset: {fill: {type: kb_dataset}, live: {type: pdb_cypher}}
+      dataset:
+        fill:   {type: kb_dataset}
+        update: {type: neuprint_upstream}
+        live:   {type: pdb_cypher}
       # 166,701 v1.0 neurons are loaded in the KB but not yet released, so "done"
       # has to come from the KB; the live dot reports whether PDB has them.
       neurons: {fill: {type: kb_cypher, expect: exists}, live: {type: pdb_cypher}}
@@ -131,7 +137,10 @@ connectomes:
     roi_dataset: Takemura2023roi
     runner: src/vfb_connectomics_import/curation/manc.py
     stages:
-      dataset: {fill: {type: pdb_dataset}, live: {type: pdb_cypher}}
+      dataset:
+        fill:   {type: kb_dataset}
+        update: {type: neuprint_upstream}
+        live:   {type: pdb_cypher}
       neurons: {fill: {type: pdb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
@@ -154,7 +163,10 @@ connectomes:
     roi_dataset: Xu2020roi
     runner: src/vfb_connectomics_import/connectivity/cli/neuprint.py
     stages:
-      dataset: {fill: {type: pdb_dataset}, live: {type: pdb_cypher}}
+      dataset:
+        fill:   {type: kb_dataset}
+        update: {type: neuprint_upstream}
+        live:   {type: pdb_cypher}
       neurons: {fill: {type: pdb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
@@ -177,7 +189,10 @@ connectomes:
     roi_dataset: Nern2024roi
     runner: src/vfb_connectomics_import/curation/optic_lobe.py
     stages:
-      dataset: {fill: {type: pdb_dataset}, live: {type: pdb_cypher}}
+      dataset:
+        fill:   {type: kb_dataset}
+        update: {type: neuprint_upstream}
+        live:   {type: pdb_cypher}
       neurons: {fill: {type: pdb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
@@ -200,7 +215,7 @@ connectomes:
     roi_dataset: Dorkenwald2023roi
     runner: src/vfb_connectomics_import/curation/flywire.py
     stages:
-      dataset: {fill: {type: pdb_dataset}, live: {type: pdb_cypher}}
+      dataset: {fill: {type: kb_dataset}, live: {type: pdb_cypher}}
       neurons: {fill: {type: pdb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
@@ -225,7 +240,10 @@ connectomes:
     roi_dataset: Bates2026roi
     runner: src/vfb_connectomics_import/connectivity/cli/banc.py
     stages:
-      dataset: {fill: {type: kb_dataset}, live: {type: pdb_cypher}}
+      dataset:
+        fill:   {type: kb_dataset}
+        update: {type: gcs_versions, bucket: lee-lab_brain-and-nerve-cord-fly-connectome, prefix: 'neuron_connectivity/', pattern: 'v(\d+)'}
+        live:   {type: pdb_cypher}
       # 146,511 v888 neurons are in the KB, unreleased — see the malecns entry.
       neurons: {fill: {type: kb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
@@ -257,7 +275,10 @@ connectomes:
     # roi_dataset: none planned in the load design; set it once a FANC ROI
     # DataSet exists, until then the ROIs cell is hatched (no probe).
     stages:
-      dataset: {fill: {type: kb_dataset}, live: {type: pdb_cypher}}
+      dataset:
+        fill:   {type: kb_dataset}
+        update: {type: gcs_versions, bucket: lee-lab_female-adult-nerve-cord, prefix: 'CAVE/', pattern: 'v(\d+)'}
+        live:   {type: pdb_cypher}
       neurons:
         fill:   {type: kb_cypher, expect: exists}
         update: {type: gcs_versions, bucket: lee-lab_female-adult-nerve-cord, prefix: 'CAVE/', pattern: 'v(\d+)'}
@@ -281,7 +302,7 @@ connectomes:
     runner: src/vfb_connectomics_import/connectivity/cli/catmaid.py
     issue: 8
     stages:
-      dataset: {fill: {type: pdb_dataset}, live: {type: pdb_cypher}}
+      dataset: {fill: {type: kb_dataset, single_dataset: false}, live: {type: pdb_cypher}}
       neurons: {fill: {type: pdb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
@@ -305,7 +326,7 @@ connectomes:
     runner: src/vfb_connectomics_import/connectivity/cli/catmaid.py
     issue: 15
     stages:
-      dataset: {fill: {type: pdb_dataset}, live: {type: pdb_cypher}}
+      dataset: {fill: {type: kb_dataset, single_dataset: false}, live: {type: pdb_cypher}}
       neurons: {fill: {type: pdb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
