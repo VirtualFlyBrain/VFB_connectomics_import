@@ -118,10 +118,7 @@ connectomes:
       neurons: {fill: {type: kb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
-      n2n:
-        fill:   {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_malecns_n2n.owl.gz}
-        update: {type: neuprint_upstream}
-        live:   {type: pdb_cypher}
+      n2n:     {fill: {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_malecns_n2n.owl.gz}, live: {type: pdb_cypher}}
       n2r:  {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_male-cns.owl.gz'}, live: {type: pdb_cypher}}
       nblast:  {fill: {type: nblast}, live: {type: nblast}}
       nt:      {fill: {type: nt_predictions}, live: {type: nt_predictions}}
@@ -144,10 +141,7 @@ connectomes:
       neurons: {fill: {type: pdb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
-      n2n:
-        fill:   {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_manc.owl.gz}
-        update: {type: neuprint_upstream}
-        live:   {type: pdb_cypher}
+      n2n:     {fill: {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_manc.owl.gz}, live: {type: pdb_cypher}}
       n2r:  {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_manc.owl.gz'}, live: {type: pdb_cypher}}
       nblast:  {fill: {type: nblast}, live: {type: nblast}}
       nt:      {fill: {type: nt_predictions}, live: {type: nt_predictions}}
@@ -170,10 +164,7 @@ connectomes:
       neurons: {fill: {type: pdb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
-      n2n:
-        fill:   {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_hemibrain.owl.gz}
-        update: {type: neuprint_upstream}
-        live:   {type: pdb_cypher}
+      n2n:     {fill: {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_hemibrain.owl.gz}, live: {type: pdb_cypher}}
       n2r:  {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_hemibrain.owl.gz'}, live: {type: pdb_cypher}}
       nblast:  {fill: {type: nblast}, live: {type: nblast}}
       nt:      {fill: {type: nt_predictions}, live: {type: nt_predictions}}
@@ -196,10 +187,7 @@ connectomes:
       neurons: {fill: {type: pdb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
-      n2n:
-        fill:   {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_jrc_ol.owl.gz}
-        update: {type: neuprint_upstream}
-        live:   {type: pdb_cypher}
+      n2n:     {fill: {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_jrc_ol.owl.gz}, live: {type: pdb_cypher}}
       n2r:  {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_optic-lobe.owl.gz'}, live: {type: pdb_cypher}}
       nblast:  {fill: {type: nblast}, live: {type: nblast}}
       nt:      {fill: {type: nt_predictions}, live: {type: nt_predictions}}
@@ -248,10 +236,7 @@ connectomes:
       neurons: {fill: {type: kb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
-      n2n:
-        fill:   {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_BANC_n2n.owl.gz}
-        update: {type: gcs_versions, bucket: lee-lab_brain-and-nerve-cord-fly-connectome, prefix: 'neuron_connectivity/', pattern: 'v(\d+)'}
-        live:   {type: pdb_cypher}
+      n2n:     {fill: {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_BANC_n2n.owl.gz}, live: {type: pdb_cypher}}
       n2r:  {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_banc.owl.gz'}, live: {type: pdb_cypher}}
       nblast:  {fill: {type: nblast}, live: {type: nblast}}
       nt:      {fill: {type: nt_predictions}, live: {type: nt_predictions}}
@@ -279,10 +264,7 @@ connectomes:
         fill:   {type: kb_dataset}
         update: {type: gcs_versions, bucket: lee-lab_female-adult-nerve-cord, prefix: 'CAVE/', pattern: 'v(\d+)'}
         live:   {type: pdb_cypher}
-      neurons:
-        fill:   {type: kb_cypher, expect: exists}
-        update: {type: gcs_versions, bucket: lee-lab_female-adult-nerve-cord, prefix: 'CAVE/', pattern: 'v(\d+)'}
-        live:   {type: pdb_cypher}
+      neurons: {fill: {type: kb_cypher, expect: exists}, live: {type: pdb_cypher}}
       # Meshes for 7,149 neurons, nucleus images for the rest (load design)
       skel:    {fill: {type: images}, live: {type: images}}
       n2n:     {fill: {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_fanc.owl.gz}, live: {type: pdb_cypher}}

@@ -516,7 +516,7 @@ def probe_neuprint_upstream(cfg, ctx, connectome):
     if not local:
         return None, "upstream latest %s (no local version to compare)" % latest
     if _parse_version(local) < _parse_version(latest):
-        return True, "upstream %s available (built from %s, mod %s)" % (latest, local, last_mod)
+        return True, "upstream %s available (current Site %s; upstream mod %s)" % (latest, local, last_mod)
     return False, "up to date (upstream latest %s)" % latest
 
 
@@ -553,7 +553,7 @@ def probe_gcs_versions(cfg, ctx, connectome):
     if not local:
         return None, "gcs latest v%s (no local version to compare)" % latest
     if _parse_version(local) < _parse_version(latest):
-        return True, "gcs v%s available (built from v%s)" % (latest, local)
+        return True, "gcs v%s available (current Site v%s)" % (latest, local)
     return False, "up to date (gcs latest v%s)" % latest
 
 

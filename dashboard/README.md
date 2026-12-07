@@ -34,7 +34,8 @@ Fill: 🟩 done for the current release · 🟧 needs update · 🟥 in progress
 Dot: 🔵 / ● live now · ⚪ / ○ done but **not live yet**.
 
 So 🟩● = live; 🟩○ = done (built, or curated in the KB) but not yet in the running
-release; 🟧 = built from an older release, or a newer upstream version exists.
+release; 🟧 = built from an older release than the current Site, or (Dataset record
+only) a newer version exists upstream with no Site yet.
 
 ## The one file you edit: `connectomes.yaml`
 
@@ -45,11 +46,14 @@ manifest holds only stable identity facts plus, per stage-cell, *how to check it
 Each cell can define up to three probes:
 
 ```yaml
-n2n:
-  fill:   {type: owl_file, path: src/.../data_owl/connectome_manc.owl.gz} # colour
+dataset:
+  fill:   {type: kb_dataset}                           # colour
   update: {type: neuprint_upstream}                    # -> orange if newer upstream
   live:   {type: pdb_cypher}                           # -> the dot
 ```
+
+Only the **Dataset record** cell has an `update:` probe. Every other cell is
+measured against the current Site, not the source (see below).
 
 ### Probe types
 
@@ -116,13 +120,15 @@ DataSet's existence. CATMAID Sites have one DataSet per paper: give them
 Note PDB returns `is_data_source` as a single-element **list** (`[True]`), which
 the probe normalises.
 
-**A newer version upstream.** The dataset cell carries the same `update:` probe as
-the row's connectivity (or neurons) cell. When the source has a version newer than
-the current Site, it turns 🟧 with "no Site for it in the KB yet": the current
-Site is the end of the `term_replaced_by` chain, so once a Site for the new version
-is created and linked, the chain follows it and the cell reports that Site instead.
-FlyWire and CATMAID have no upstream check. Every cell with an `update:` probe now
-gives its result in the tooltip, including "skipped" when the check couldn't run.
+**A newer version upstream.** Only the dataset cell checks the source. When the
+source has a version newer than the current Site, it alone turns 🟧, with "no Site
+for it in the KB yet"; the rest of the row is unaffected, since nothing can be
+built for a version VFB has no Site for. Once the new Site is created in the KB
+and linked by `term_replaced_by`, the chain follows it: the dataset cell reports
+on the new Site, and every other cell is measured against it, so work built from
+the old Site turns 🟧 and work not yet done for the new one ⬜. FlyWire and CATMAID
+have no upstream check. The tooltip always gives the upstream result, including
+"skipped" when the check couldn't run.
 
 **Why the KB, not PDB.**
 Creating the `Site`/`DataSet` nodes is a *curation* step that happens in the KB;
@@ -172,8 +178,8 @@ The version-IRI parser is kept in step with `connectivity/provenance.py` by
 
 `version` is the version being **targeted** (now taken from the current Site). The
 update probes (`gcs_versions`, `neuprint_upstream`) compare upstream against
-`built_version` when it is present, falling back to `version`. Keep it only for a cell
-whose artifact cannot record its release.
+`built_version` when it is present, falling back to `version`. No connectome sets it
+at present; leave it unset so the dataset cell compares against the current Site.
 
 ## Common edits
 

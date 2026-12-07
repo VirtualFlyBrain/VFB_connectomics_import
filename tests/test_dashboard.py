@@ -292,7 +292,7 @@ def test_update_asked_once_and_dataset_note(monkeypatch):
 
     def fake(cfg, ctx, c):
         calls.append(1)
-        return True, "upstream v2 available (built from v1)"
+        return True, "upstream v2 available (current Site v1)"
     monkeypatch.setitem(probes._UPDATE, "fake", fake)
     ctx, c = {}, {"label": "X", "version": "1"}
     needs, detail = probes.run_update({"type": "fake"}, ctx, c, "dataset")
