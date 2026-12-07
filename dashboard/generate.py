@@ -28,6 +28,8 @@ STATE_STYLE = {
     "in_progress":  ("#c62828", "#fff", "…", "\U0001F7E5"),  # red    … 🟥
     "not_started":  ("#9e9e9e", "#fff", "",       "⬜"),      # grey     ⬜
     "unknown":      ("#cfcfcf", "#333", "?",       "\U0001F533"),  # hatch  ? 🔳
+    # Will not be done for this connectome (e.g. no NT predictions published).
+    "not_applicable": ("transparent", "#999", "–",     "➖"),
 }
 LIVE_LEGEND = "● live now   ○ done but not live yet"
 
@@ -147,7 +149,8 @@ td.cell{width:34px;height:34px;text-align:center;border-radius:6px;position:rela
         color:#fff;font-size:15px;cursor:default}
 .dot{position:absolute;top:3px;right:4px;font-size:10px;line-height:1}
 .legend{margin:18px 0;font-size:12px;display:flex;gap:16px;flex-wrap:wrap;align-items:center}
-.legend .sw{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:5px}
+.legend .sw{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:5px;
+          box-shadow:inset 0 0 0 1px #9996}
 .controls{margin:12px 0}
 .hidden{display:none}
 .banner{background:#c62828;color:#fff;padding:8px 12px;border-radius:6px;margin:0 0 12px}
@@ -255,7 +258,8 @@ Show only rows needing attention</label></div>
 # Markdown
 # --------------------------------------------------------------------------- #
 LEGEND_MD = ("Legend: 🟩 done · 🟧 needs update · 🟥 in progress / not live · "
-             "⬜ not started · 🔳 unknown  ·  🔵 live in release · ⚪ done but not live yet")
+             "⬜ not started · 🔳 unknown · ➖ not applicable  ·  🔵 live in release · "
+             "⚪ done but not live yet")
 
 
 def _matrix_lines(manifest, rows, stage_ids):

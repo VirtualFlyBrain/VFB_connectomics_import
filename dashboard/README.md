@@ -30,7 +30,8 @@ Rows are connectomes, columns are stages. Each cell has two parts:
 | **Live dot** | whether it is actually live in the current release (checked in PDB) |
 
 Fill: 🟩 done for the current release · 🟧 needs update · 🟥 in progress ·
-⬜ not started · 🔳 unknown (a probe couldn't tell).
+⬜ not started · 🔳 unknown (a probe couldn't tell) · ➖ not applicable (won't be
+done for this connectome, e.g. no NT predictions exist for it).
 Dot: 🔵 / ● live now · ⚪ / ○ done but **not live yet**.
 
 So 🟩● = live; 🟩○ = done (built, or curated in the KB) but not yet in the running
@@ -64,10 +65,13 @@ measured against the current Site, not the source (see below).
 | `rois` | individuals in the connectome's ROI DataSet (`roi_dataset`, e.g. `Berg2025aroi`) | **ROIs loaded** |
 | `typing` | share of the Site's neurons with an FBbt type other than neuron / adult neuron / larval neuron (the connectome-curation records) | **FBbt annotations**. Done at ≥ 90% (`min_fraction`) |
 | `nblast` | share of the Site's neurons with a registered skeleton (`swc`) that have at least one `has_similar_morphology_to` edge | **NBLAST scores**. Done at ≥ 99% (`min_fraction`). Queries **PDB** by default: the scores are made by [VFB_similarity_import](https://github.com/VirtualFlyBrain/VFB_similarity_import) on Jenkins and added to PDB by the release's polishing step, so they never pass through the KB. Says whether each neuron has *been* scored, not whether the score is from its current skeleton (a rerun after an SWC change doesn't show) |
-| `nt_predictions` | share of the Site's neurons with a predicted neurotransmitter: a `capable_of` edge to a GO NT-secretion class that carries a `confidence_value` | **NT predictions**. Done when any neuron has one (`min_fraction`, default 0): neurons under 100 presynapses, and BANC predictions that conflict with a verified NT, are left out by design, so the share is in the tooltip rather than a threshold. Queries **PDB** by default: the predictions are built as `VFB_NT.owl` in [vfb-neurotransmitter-predictions](https://github.com/VirtualFlyBrain/vfb-neurotransmitter-predictions) and loaded by the release. Predictions still attached to an older Site leave the current one not started |
+| `nt_release` | which Site the published NT predictions were built from: the release loads `VFB_NT.owl.gz` from the latest GitHub release of [vfb-neurotransmitter-predictions](https://github.com/VirtualFlyBrain/vfb-neurotransmitter-predictions) (vfb-k8s `nt-publish`), and the OWL doesn't record its sources, so this reads `VFB_NT.Makefile` at that release's tag | **NT predictions** colour. Current Site named → done; only an earlier Site (`term_replaced_by` chain) → needs update; neither → not started. Uses `GITHUB_TOKEN` when set, to avoid the anonymous rate limit |
+| `nt_predictions` | share of the Site's neurons with a predicted neurotransmitter in **PDB**: a `capable_of` edge to a GO NT-secretion class that carries a `confidence_value` | **NT predictions** live dot. Done when any neuron has one (`min_fraction`, default 0): neurons under 100 presynapses, and BANC predictions that conflict with a verified NT, are left out by design, so the share is in the tooltip rather than a threshold |
+| `not_applicable` | nothing: the stage won't be done for this connectome | ➖ with the `reason:` as tooltip. FANC and CATMAID NT predictions; FANC's retired cell (first release) |
 | `retired` | every earlier Site (`term_replaced_by` → current): its neurons that are not on the current Site (DataSet nodes excluded) are all `Deprecated`; and, for neuPrint Sites, the Site is `Deprecated` exactly when neuPrint no longer serves that dataset version. Follows the VFB2 page *Versions & Deprecation*: old Sites whose links still resolve stay live | **Old version retired**. Done when there is no earlier Site. The neuPrint Site check needs `NEUPRINT_TOKEN` and is skipped without it |
 | `neuprint_upstream` | is a newer version available upstream | *update* probe; needs `NEUPRINT_TOKEN` env |
-| `gcs_versions` | newer version folder in a public GCS bucket | *update* probe; tokenless (BANC) |
+| `gcs_versions` | newer version folder in a public GCS bucket | *update* probe; tokenless (BANC, FANC) |
+| `codex_version` | the version [FlyWire Codex](https://codex.flywire.ai/) serves for `dataset:` (e.g. `FAFB`), read from the dataset tiles on its public home page | *update* probe (FlyWire). Codex's API needs a Google sign-in and the page shows only the served version, not a list |
 | `pdb_cypher` | is it live in PDB right now | *live* probe (and a *fill* probe for neurons, and for CATMAID n→n, which each release builds from the live server). Uses a stage-aware default query, or a `query:` you supply |
 | `kb_dataset` | does this version's `Site` exist in the **KB**, flagged `is_data_source`, with one `DataSet` the source of all its neurons? | *fill* probe for the **Dataset record** column (all rows). See below. Needs `KB_USER`/`KB_PASSWORD` |
 | `pdb_dataset` | the same check against **PDB** | not used at present: the record is curated in the KB, and the `live:` dot covers PDB |
@@ -128,11 +132,13 @@ and linked by `term_replaced_by`, the chain follows it: the dataset cell reports
 on the new Site, and every other cell is measured against it. Work done for the
 old Site but not yet for the new one turns 🟧: for the built files (n→n, n→r) from
 the Site their header records; for the per-Site probes (neurons loaded, `images`,
-`typing`, `nblast`, `nt_predictions`) by rerunning the same check on the previous
+`typing`, `nblast`) by rerunning the same check on the previous
 Site (one `term_replaced_by` step back) whenever the new Site's result is ⬜ or 🟥,
 and turning 🟧 if it was 🟩 there. The tooltip gives both results. ROIs loaded
-reads a fixed `roi_dataset`, so it does not change with the Site. FlyWire and CATMAID
-have no upstream check. The tooltip always gives the upstream result, including
+reads a fixed `roi_dataset`, so it does not change with the Site. FlyWire is checked
+against the version Codex serves; CATMAID has no upstream check (it is built from
+the live server). NT predictions turn 🟧 when the latest release was built from an
+earlier Site (`nt_release`). The tooltip always gives the upstream result, including
 "skipped" when the check couldn't run.
 
 **Why the KB, not PDB.**
