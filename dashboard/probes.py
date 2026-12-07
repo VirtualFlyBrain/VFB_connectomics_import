@@ -1058,6 +1058,42 @@ def probe_nblast(cfg, ctx, connectome, stage_id=None):
     return "done", detail
 
 
+_NT_Q = ("MATCH (:Site {short_form:$sf})<-[:database_cross_reference]-(n:Individual) "
+         "WHERE NOT n:Deprecated "
+         "OPTIONAL MATCH (n)-[r:capable_of]->(:Class) WHERE r.confidence_value IS NOT NULL "
+         "WITH n, count(r) AS k "
+         "RETURN count(n), sum(CASE WHEN k > 0 THEN 1 ELSE 0 END)")
+
+
+def probe_nt_predictions(cfg, ctx, connectome, stage_id=None):
+    """NT predictions: share of the Site's neurons with a predicted neurotransmitter
+    (a capable_of edge to a GO NT-secretion class carrying a confidence_value).
+
+    Defaults to PDB: the predictions are built as VFB_NT.owl in
+    vfb-neurotransmitter-predictions and loaded by the release, never curated in
+    the KB. Done when any neuron on the current Site has one, since neurons under
+    the presynapse cutoff (and BANC's conflicts with verified NTs) are excluded by
+    design; the tooltip gives the share. Predictions still on an older Site leave
+    the current Site's cell not started.
+    """
+    store = cfg.get("store", "pdb")
+    sf = _store_site(connectome, store)
+    key = ("_nt", store, sf)
+    if key not in ctx:
+        ctx[key] = _cypher(ctx, store, _NT_Q, {"sf": sf})[0]
+    n, predicted = ctx[key]
+    where = store.upper()
+    if not n:
+        return "not_started", "no neurons for Site %s in %s" % (sf, where)
+    detail = "%d of %d neurons have NT predictions in %s (%s)" % (
+        predicted or 0, n, where, _pct(predicted or 0, n))
+    if not predicted:
+        return "not_started", detail
+    if predicted / n < float(cfg.get("min_fraction", 0)):
+        return "in_progress", detail
+    return "done", detail
+
+
 _RETIRED_Q = ("MATCH (t:Site {short_form:$sf}) "
               "MATCH (old:Site)-[:term_replaced_by*1..8]->(t) "
               "OPTIONAL MATCH (old)<-[:database_cross_reference]-(n:Individual) "
@@ -1152,10 +1188,11 @@ _FILL = {
     "typing": probe_typing,
     "retired": probe_retired,
     "nblast": probe_nblast,
+    "nt_predictions": probe_nt_predictions,
 }
 
 # Fill probes that can also be a cell's live probe, run against PDB.
-_STORE_PROBES = ("images", "rois", "typing", "retired", "nblast")
+_STORE_PROBES = ("images", "rois", "typing", "retired", "nblast", "nt_predictions")
 
 
 def run_fill(cfg, ctx, connectome, stage_id):
