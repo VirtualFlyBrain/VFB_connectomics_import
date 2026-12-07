@@ -84,14 +84,19 @@ def test_images_states(monkeypatch):
     monkeypatch.setattr(probes, "_url_exists", lambda url: True)
     _fake_cypher(monkeypatch, [[[100, 0]]])
     assert probes.probe_images({}, {}, c)[0] == "not_started"
-    _fake_cypher(monkeypatch, [[[100, 100]], [[["http://x/volume_man.obj"], None]]])
+    _fake_cypher(monkeypatch, [[[100, 100]], [["n1", [[["http://x/volume_man.obj"], None]]]]])
     assert probes.probe_images({"sample": 1}, {}, c)[0] == "done"
     _fake_cypher(monkeypatch, [[[100, 50]], []])
     assert probes.probe_images({}, {}, c)[0] == "in_progress"
     monkeypatch.setattr(probes, "_url_exists", lambda url: False)
-    _fake_cypher(monkeypatch, [[[100, 100]], [[None, ["http://x/volume.swc"]]]])
+    _fake_cypher(monkeypatch, [[[100, 100]], [["n1", [[None, ["http://x/volume.swc"]]]]]])
     state, detail = probes.probe_images({"sample": 1}, {}, c)
-    assert state == "in_progress" and "missing on the data server" in detail
+    assert state == "in_progress" and "no file on the data server" in detail
+    # A neuron registered to two templates passes if either file is served
+    monkeypatch.setattr(probes, "_url_exists", lambda url: "/VNC/" in url)
+    _fake_cypher(monkeypatch, [[[100, 100]], [["n1", [[["http://x/BRAIN/volume_man.obj"], None],
+                                                      [["http://x/VNC/volume_man.obj"], None]]]]])
+    assert probes.probe_images({"sample": 1}, {}, c)[0] == "done"
 
 
 def test_typing_and_rois(monkeypatch):
