@@ -217,3 +217,16 @@ def test_unreachable_stores_are_a_failed_check(monkeypatch):
     monkeypatch.setattr(probes, "_cypher", down)
     _c, note = probes.resolve_target({}, {"vfb_site": "S"})
     assert "no store reachable" in note
+
+
+def test_nt_predictions(monkeypatch):
+    c = {"vfb_site": "S"}
+    _fake_cypher(monkeypatch, [[[1000, 400]]])
+    state, detail = probes.probe_nt_predictions({}, {}, c)
+    assert state == "done" and "400 of 1000" in detail
+    _fake_cypher(monkeypatch, [[[1000, 400]]])
+    assert probes.probe_nt_predictions({"min_fraction": 0.5}, {}, c)[0] == "in_progress"
+    _fake_cypher(monkeypatch, [[[1000, 0]]])
+    assert probes.probe_nt_predictions({}, {}, c)[0] == "not_started"
+    _fake_cypher(monkeypatch, [[[0, None]]])
+    assert probes.probe_nt_predictions({}, {}, c)[0] == "not_started"

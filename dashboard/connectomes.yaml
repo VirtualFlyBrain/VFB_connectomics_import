@@ -22,6 +22,9 @@
 #                      adult neuron / larval neuron
 #   nblast           - share of skeletonised neurons with NBLAST scores (PDB:
 #                      scores never pass through the KB)
+#   nt_predictions   - share of neurons with a predicted neurotransmitter (PDB:
+#                      built in vfb-neurotransmitter-predictions, loaded by the
+#                      release)
 #   retired          - neurons dropped since an earlier Site are all deprecated, and
 #                      each earlier neuPrint Site is deprecated only if neuPrint no
 #                      longer serves it (VFB2 docs: Versions & Deprecation)
@@ -79,6 +82,7 @@ stages:
   - {id: n2n,     label: "Connectivity n→n"}
   - {id: n2r,     label: "Connectivity n→r"}
   - {id: nblast,  label: "NBLAST scores"}       # loaded into PDB by the release, from VFB_similarity_import
+  - {id: nt,      label: "NT predictions"}      # VFB_NT.owl from vfb-neurotransmitter-predictions
   - {id: types,   label: "FBbt annotations done"}
   - {id: retired, label: "Old version retired"}  # update done: term_replaced_by added, dropped neurons deprecated
 
@@ -114,6 +118,7 @@ connectomes:
         live:   {type: pdb_cypher}
       n2r:  {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_male-cns.owl.gz'}, live: {type: pdb_cypher}}
       nblast:  {fill: {type: nblast}, live: {type: nblast}}
+      nt:      {fill: {type: nt_predictions}, live: {type: nt_predictions}}
       types:   {fill: {type: typing}, live: {type: typing}}
       retired: {fill: {type: retired}, live: {type: retired}}
 
@@ -136,6 +141,7 @@ connectomes:
         live:   {type: pdb_cypher}
       n2r:  {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_manc.owl.gz'}, live: {type: pdb_cypher}}
       nblast:  {fill: {type: nblast}, live: {type: nblast}}
+      nt:      {fill: {type: nt_predictions}, live: {type: nt_predictions}}
       types:   {fill: {type: typing}, live: {type: typing}}
       retired: {fill: {type: retired}, live: {type: retired}}
 
@@ -158,6 +164,7 @@ connectomes:
         live:   {type: pdb_cypher}
       n2r:  {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_hemibrain.owl.gz'}, live: {type: pdb_cypher}}
       nblast:  {fill: {type: nblast}, live: {type: nblast}}
+      nt:      {fill: {type: nt_predictions}, live: {type: nt_predictions}}
       types:   {fill: {type: typing}, live: {type: typing}}
       retired: {fill: {type: retired}, live: {type: retired}}
 
@@ -180,6 +187,7 @@ connectomes:
         live:   {type: pdb_cypher}
       n2r:  {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_optic-lobe.owl.gz'}, live: {type: pdb_cypher}}
       nblast:  {fill: {type: nblast}, live: {type: nblast}}
+      nt:      {fill: {type: nt_predictions}, live: {type: nt_predictions}}
       types:   {fill: {type: typing}, live: {type: typing}}
       retired: {fill: {type: retired}, live: {type: retired}}
 
@@ -199,6 +207,7 @@ connectomes:
       n2n:  {fill: {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_flywire_fafb.owl.gz}, live: {type: pdb_cypher}}
       n2r:  {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_flywire.owl.gz'}, live: {type: pdb_cypher}}
       nblast:  {fill: {type: nblast}, live: {type: nblast}}
+      nt:      {fill: {type: nt_predictions}, live: {type: nt_predictions}}
       types:   {fill: {type: typing}, live: {type: typing}}
       retired: {fill: {type: retired}, live: {type: retired}}
 
@@ -227,6 +236,7 @@ connectomes:
         live:   {type: pdb_cypher}
       n2r:  {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_banc.owl.gz'}, live: {type: pdb_cypher}}
       nblast:  {fill: {type: nblast}, live: {type: nblast}}
+      nt:      {fill: {type: nt_predictions}, live: {type: nt_predictions}}
       types:   {fill: {type: typing}, live: {type: typing}}
       retired: {fill: {type: retired}, live: {type: retired}}
 
@@ -257,6 +267,9 @@ connectomes:
       n2n:     {fill: {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_fanc.owl.gz}, live: {type: pdb_cypher}}
       n2r:     {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_fanc.owl.gz'}, live: {type: pdb_cypher}}
       nblast:  {fill: {type: nblast}, live: {type: nblast}}
+      # No published per-neuron NT predictions for FANC (only hemilineage-inferred
+      # NTs in CAVE, not used; see vfb-neurotransmitter-predictions README).
+      nt:      {fill: {type: nt_predictions}, live: {type: nt_predictions}}
       types:   {fill: {type: typing}, live: {type: typing}}
       # First release of this dataset, so there is no older Site to retire; the
       # retired probe would report done before anything is loaded, so leave it off.
@@ -280,6 +293,7 @@ connectomes:
       # CATMAID annotations are sparser and typed as far as they allow, so any
       # typing counts as done; the tooltip still gives the share.
       nblast:  {fill: {type: nblast}, live: {type: nblast}}
+      nt:      {fill: {type: nt_predictions}, live: {type: nt_predictions}}
       types:   {fill: {type: typing, min_fraction: 0}, live: {type: typing, min_fraction: 0}}
       retired: {fill: {type: retired}, live: {type: retired}}
 
@@ -301,5 +315,6 @@ connectomes:
       # CATMAID annotations are sparser and typed as far as they allow, so any
       # typing counts as done; the tooltip still gives the share.
       nblast:  {fill: {type: nblast}, live: {type: nblast}}
+      nt:      {fill: {type: nt_predictions}, live: {type: nt_predictions}}
       types:   {fill: {type: typing, min_fraction: 0}, live: {type: typing, min_fraction: 0}}
       retired: {fill: {type: retired}, live: {type: retired}}
