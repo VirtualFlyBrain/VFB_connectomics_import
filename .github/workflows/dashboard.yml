@@ -22,6 +22,7 @@ permissions:
   contents: read             # generated files are never committed — Pages only
   pages: write               # to publish the dashboard
   id-token: write
+  actions: write             # to delete a Pages artifact left by an earlier attempt
 
 concurrency:
   group: connectome-dashboard
@@ -70,6 +71,22 @@ jobs:
         run: python dashboard/generate.py
 
       - uses: actions/configure-pages@v6
+      # A re-run keeps the earlier attempt's "github-pages" artifact, and
+      # deploy-pages then fails with 'Multiple artifacts named "github-pages"'.
+      # Delete it, so Re-run works as well as Run workflow.
+      - name: Remove the Pages artifact of an earlier attempt
+        if: github.run_attempt != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts?name=github-pages" \
+            --jq '.artifacts[].id' |
+          while read -r id; do
+            echo "deleting artifact $id"
+            gh api -X DELETE "repos/$REPO/actions/artifacts/$id"
+          done
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dashboard/site
