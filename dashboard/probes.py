@@ -1254,7 +1254,7 @@ _FILL = {
 _STORE_PROBES = ("images", "rois", "typing", "retired", "nblast", "nt_predictions")
 
 
-def run_fill(cfg, ctx, connectome, stage_id):
+def _run_fill_once(cfg, ctx, connectome, stage_id):
     if not cfg:
         # "unknown", NOT "not_started": an unwired cell means we never checked,
         # which is not the same claim as "this work has not begun".
@@ -1270,12 +1270,75 @@ def run_fill(cfg, ctx, connectome, stage_id):
         if cfg.get("type") in _STORE_PROBES and cfg.get("store", "kb") == "kb":
             # Better a PDB answer (a release behind) than none; the note keeps
             # the run marked as having a broken check.
-            state, detail = run_fill(dict(cfg, store="pdb"), ctx, connectome, stage_id)
+            state, detail = _run_fill_once(dict(cfg, store="pdb"), ctx, connectome, stage_id)
             return state, "%s; showing PDB instead: %s" % (_scrub(str(e)), detail)
         return "unknown", _scrub(str(e))
     except Exception as e:                # noqa: BLE001
         return "unknown", _scrub("probe error: %s" % e)
     return state, _scrub(detail)
+
+
+# Fill probes that look only at the current Site's neurons. Work done for the
+# Site it replaced doesn't show in them, so a not-started or partial result is
+# also checked against that previous Site (see run_fill).
+_CARRY_OVER = ("images", "typing", "nblast", "nt_predictions", "kb_cypher",
+               "pdb_cypher")
+_PREV_SITE_Q = ("MATCH (old:Site)-[:term_replaced_by]->(:Site {short_form:$sf}) "
+                "RETURN old.short_form")
+
+
+def _previous_site(ctx, connectome):
+    """The connectome with its Sites set to the ones its current Site replaced
+    (one term_replaced_by step back), or None if there is none.
+
+    Asks both stores: a new Site is usually in the KB before PDB, and the KB
+    and PDB spell short_forms differently.
+    """
+    key = ("_prev", connectome.get("vfb_site"), connectome.get("kb_site"))
+    if key not in ctx:
+        prev = {}
+        for store in ("kb", "pdb"):
+            try:
+                rows = _cypher(ctx, store, _PREV_SITE_Q,
+                               {"sf": _store_site(connectome, store)})
+            except Exception:             # noqa: BLE001
+                continue
+            if len(rows) == 1:
+                prev[store] = rows[0][0]
+        ctx[key] = prev
+    prev = ctx[key]
+    if not prev:
+        return None
+    old = dict(connectome)
+    old["kb_site"] = prev.get("kb") or prev["pdb"]
+    pdb_sf = prev.get("pdb")
+    if not pdb_sf:
+        try:
+            pdb_sf = _pdb_spelling(ctx, prev["kb"])
+        except Exception:                 # noqa: BLE001
+            pdb_sf = None
+    old["vfb_site"] = pdb_sf or prev["kb"]
+    return old
+
+
+def run_fill(cfg, ctx, connectome, stage_id, carry_over=True):
+    """Run a cell's fill probe. For the per-Site probes (_CARRY_OVER), a result
+    short of done is checked against the previous Site too: if the work was done
+    there, the cell is needs_update (done for the old Site, not yet the new)."""
+    state, detail = _run_fill_once(cfg, ctx, connectome, stage_id)
+    if (not carry_over or state not in ("not_started", "in_progress")
+            or not cfg or cfg.get("type") not in _CARRY_OVER or cfg.get("query")):
+        return state, detail
+    old = _previous_site(ctx, connectome)
+    if not old:
+        return state, detail
+    old_state, old_detail = _run_fill_once(cfg, ctx, old, stage_id)
+    if old_state != "done":
+        return state, detail
+    return "needs_update", _scrub("done for previous Site %s, not yet for %s: %s; "
+                                  "previous Site: %s" % (
+                                      old["kb_site"], connectome.get("kb_site")
+                                      or connectome.get("vfb_site"), detail, old_detail))
 
 
 _UPDATE = {
@@ -1306,7 +1369,8 @@ def run_update(cfg, ctx, connectome, stage_id=None):
 
 def run_live(cfg, ctx, connectome, stage_id):
     if cfg and cfg.get("type") in _STORE_PROBES:
-        state, detail = run_fill(dict(cfg, store="pdb"), ctx, connectome, stage_id)
+        state, detail = run_fill(dict(cfg, store="pdb"), ctx, connectome, stage_id,
+                                 carry_over=False)
         live = {"done": True, "unknown": None}.get(state, False)
         return live, "live: " + detail
     if not cfg or cfg.get("type") != "pdb_cypher":

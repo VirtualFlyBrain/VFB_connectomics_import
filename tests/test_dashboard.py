@@ -300,3 +300,33 @@ def test_update_asked_once_and_dataset_note(monkeypatch):
     needs, detail = probes.run_update({"type": "fake"}, ctx, c, "n2n")
     assert needs and "no Site" not in detail
     assert calls == [1]
+
+
+def _carry_over_cypher(monkeypatch, scored, prev=("Old",)):
+    """NT probe answers by Site; the previous-Site query returns `prev`."""
+    def fake(ctx, store, q, params=None):
+        if q == probes._PREV_SITE_Q:
+            return [[p] for p in prev] if params["sf"] == "New" else []
+        return [scored[params["sf"]]]
+    monkeypatch.setattr(probes, "_cypher", fake)
+    monkeypatch.setattr(probes, "_pdb_spelling", lambda ctx, sf: sf)
+
+
+def test_done_for_previous_site_is_needs_update(monkeypatch):
+    _carry_over_cypher(monkeypatch, {"New": [10, 0], "Old": [10, 5]})
+    state, detail = probes.run_fill({"type": "nt_predictions"}, {}, {"vfb_site": "New"}, "nt")
+    assert state == "needs_update" and "done for previous Site Old" in detail
+
+
+def test_previous_site_not_done_keeps_state(monkeypatch):
+    _carry_over_cypher(monkeypatch, {"New": [10, 0], "Old": [10, 0]})
+    assert probes.run_fill({"type": "nt_predictions"}, {}, {"vfb_site": "New"}, "nt")[0] == "not_started"
+    # No previous Site: unchanged.
+    _carry_over_cypher(monkeypatch, {"New": [10, 0]}, prev=())
+    assert probes.run_fill({"type": "nt_predictions"}, {}, {"vfb_site": "New"}, "nt")[0] == "not_started"
+
+
+def test_live_probe_does_not_carry_over(monkeypatch):
+    _carry_over_cypher(monkeypatch, {"New": [10, 0], "Old": [10, 5]})
+    live, _ = probes.run_live({"type": "nt_predictions"}, {}, {"vfb_site": "New"}, "nt")
+    assert live is False

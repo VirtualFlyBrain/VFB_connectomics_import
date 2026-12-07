@@ -125,8 +125,13 @@ source has a version newer than the current Site, it alone turns 🟧, with "no 
 for it in the KB yet"; the rest of the row is unaffected, since nothing can be
 built for a version VFB has no Site for. Once the new Site is created in the KB
 and linked by `term_replaced_by`, the chain follows it: the dataset cell reports
-on the new Site, and every other cell is measured against it, so work built from
-the old Site turns 🟧 and work not yet done for the new one ⬜. FlyWire and CATMAID
+on the new Site, and every other cell is measured against it. Work done for the
+old Site but not yet for the new one turns 🟧: for the built files (n→n, n→r) from
+the Site their header records; for the per-Site probes (neurons loaded, `images`,
+`typing`, `nblast`, `nt_predictions`) by rerunning the same check on the previous
+Site (one `term_replaced_by` step back) whenever the new Site's result is ⬜ or 🟥,
+and turning 🟧 if it was 🟩 there. The tooltip gives both results. ROIs loaded
+reads a fixed `roi_dataset`, so it does not change with the Site. FlyWire and CATMAID
 have no upstream check. The tooltip always gives the upstream result, including
 "skipped" when the check couldn't run.
 
