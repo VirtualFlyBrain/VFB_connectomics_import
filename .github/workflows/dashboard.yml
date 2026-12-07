@@ -63,6 +63,9 @@ jobs:
           # Enables the "needs update" upstream check for neuPrint. NEUPRINTAUTHTOKEN is the
           # VirtualFlyBrain organisation secret.
           NEUPRINT_TOKEN: ${{ secrets.NEUPRINTAUTHTOKEN }}
+          # Read-only GitHub API calls (the NT predictions release), so they are
+          # not rate-limited as an anonymous client.
+          GITHUB_TOKEN: ${{ github.token }}
           # Enables KB probes ("authored in KB" vs "released in PDB"). The KB
           # wants HTTP Basic. Use a READ-ONLY account: probes.py refuses to send
           # write Cypher, but that guard should not be the only thing stopping it.

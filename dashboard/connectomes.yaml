@@ -22,14 +22,17 @@
 #                      adult neuron / larval neuron
 #   nblast           - share of skeletonised neurons with NBLAST scores (PDB:
 #                      scores never pass through the KB)
-#   nt_predictions   - share of neurons with a predicted neurotransmitter (PDB:
-#                      built in vfb-neurotransmitter-predictions, loaded by the
-#                      release)
+#   nt_release       - which Site the latest vfb-neurotransmitter-predictions
+#                      release was built from (VFB_NT.Makefile at its tag)
+#   nt_predictions   - share of neurons with a predicted neurotransmitter in PDB
+#                      (used as the NT live dot)
+#   not_applicable   - the stage will not be done for this connectome (reason:)
 #   retired          - neurons dropped since an earlier Site are all deprecated, and
 #                      each earlier neuPrint Site is deprecated only if neuPrint no
 #                      longer serves it (VFB2 docs: Versions & Deprecation)
 #   neuprint_upstream- newer version upstream? (needs NEUPRINT_TOKEN env)
-#   gcs_versions     - newer version folder in a public GCS bucket? (BANC)
+#   gcs_versions     - newer version folder in a public GCS bucket? (BANC, FANC)
+#   codex_version    - newer version served by FlyWire Codex? (FlyWire)
 #   pdb_cypher       - query PDB; nonzero result -> live in current release
 #   pdb_dataset      - as kb_dataset, against PDB (unused)
 #   kb_cypher        - query the KB; nonzero -> curated (done) even if unreleased
@@ -58,6 +61,7 @@
 #   needs_update orange  - built from an older release, or newer upstream
 #   in_progress  red     - being worked / job running / not live yet
 #   not_started  grey    - nothing done yet (a probe RAN and found nothing)
+#   not_applicable blank - will not be done for this connectome
 #   unknown      hatched - a probe could not determine state, OR no probe is
 #                          wired for that cell yet. Never claims work is undone.
 #
@@ -97,31 +101,26 @@ connectomes:
     label: "male-CNS"
     provider: neuprint
     version: "1.0"
-    # TARGET version is v1.0. KB and PDB spell the Site differently (KB keeps the
-    # neuPrint hyphen, PDB underscores it), so both names are given.
-    vfb_dataset: Berg2025a         # v1.0 DataSet (live in PDB, checked 2026-10-15)
-    vfb_site: male_cns_v1_0        # PDB spelling; the Connectome / data source in PDB
-    kb_site: male-cns_v1_0         # KB spelling; is_data_source already set here
-    kb_dataset: Berg2025a
+    # KB and PDB spell the Site differently (KB keeps the neuPrint hyphen, PDB
+    # underscores it), so both names are given.
+    vfb_dataset: Berg2025a
+    vfb_site: male_cns_v1_0        # PDB spelling
+    kb_site: male-cns_v1_0         # KB spelling
     neuprint_dataset: "male-cns"
     roi_dataset: Berg2025aroi
     runner: src/vfb_connectomics_import/connectivity/cli/neuprint.py
     stages:
-      # Curated in the KB (v1.0 Site is already the data source there); the live
-      # dot is what reports whether it has reached PDB.
       dataset:
         fill:   {type: kb_dataset}
         update: {type: neuprint_upstream}
         live:   {type: pdb_cypher}
-      # 166,701 v1.0 neurons are loaded in the KB but not yet released, so "done"
-      # has to come from the KB; the live dot reports whether PDB has them.
       neurons: {fill: {type: kb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
       n2n:     {fill: {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_malecns_n2n.owl.gz}, live: {type: pdb_cypher}}
-      n2r:  {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_male-cns.owl.gz'}, live: {type: pdb_cypher}}
+      n2r:     {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_male-cns.owl.gz'}, live: {type: pdb_cypher}}
       nblast:  {fill: {type: nblast}, live: {type: nblast}}
-      nt:      {fill: {type: nt_predictions}, live: {type: nt_predictions}}
+      nt:      {fill: {type: nt_release}, live: {type: nt_predictions}}
       types:   {fill: {type: typing}, live: {type: typing}}
       retired: {fill: {type: retired}, live: {type: retired}}
 
@@ -129,22 +128,23 @@ connectomes:
     label: "MANC"
     provider: neuprint
     version: "1.2.3"
+    vfb_dataset: Takemura2023a
     vfb_site: neuprint_JRC_Manc_1_2_3
     neuprint_dataset: "manc"
     roi_dataset: Takemura2023roi
-    runner: src/vfb_connectomics_import/curation/manc.py
+    runner: src/vfb_connectomics_import/connectivity/cli/neuprint.py
     stages:
       dataset:
         fill:   {type: kb_dataset}
         update: {type: neuprint_upstream}
         live:   {type: pdb_cypher}
-      neurons: {fill: {type: pdb_cypher, expect: exists}, live: {type: pdb_cypher}}
+      neurons: {fill: {type: kb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
       n2n:     {fill: {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_manc.owl.gz}, live: {type: pdb_cypher}}
-      n2r:  {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_manc.owl.gz'}, live: {type: pdb_cypher}}
+      n2r:     {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_manc.owl.gz'}, live: {type: pdb_cypher}}
       nblast:  {fill: {type: nblast}, live: {type: nblast}}
-      nt:      {fill: {type: nt_predictions}, live: {type: nt_predictions}}
+      nt:      {fill: {type: nt_release}, live: {type: nt_predictions}}
       types:   {fill: {type: typing}, live: {type: typing}}
       retired: {fill: {type: retired}, live: {type: retired}}
 
@@ -152,6 +152,7 @@ connectomes:
     label: "Hemibrain"
     provider: neuprint
     version: "1.2.1"
+    vfb_dataset: Xu2020NeuronsV1point2point1
     vfb_site: neuprint_JRC_Hemibrain_1point2point1
     neuprint_dataset: "hemibrain"
     roi_dataset: Xu2020roi
@@ -161,13 +162,13 @@ connectomes:
         fill:   {type: kb_dataset}
         update: {type: neuprint_upstream}
         live:   {type: pdb_cypher}
-      neurons: {fill: {type: pdb_cypher, expect: exists}, live: {type: pdb_cypher}}
+      neurons: {fill: {type: kb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
       n2n:     {fill: {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_hemibrain.owl.gz}, live: {type: pdb_cypher}}
-      n2r:  {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_hemibrain.owl.gz'}, live: {type: pdb_cypher}}
+      n2r:     {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_hemibrain.owl.gz'}, live: {type: pdb_cypher}}
       nblast:  {fill: {type: nblast}, live: {type: nblast}}
-      nt:      {fill: {type: nt_predictions}, live: {type: nt_predictions}}
+      nt:      {fill: {type: nt_release}, live: {type: nt_predictions}}
       types:   {fill: {type: typing}, live: {type: typing}}
       retired: {fill: {type: retired}, live: {type: retired}}
 
@@ -175,22 +176,23 @@ connectomes:
     label: "Optic Lobe"
     provider: neuprint
     version: "1.0.1"
+    vfb_dataset: Nern2024
     vfb_site: neuprint_JRC_OpticLobe_v1_0_1
     neuprint_dataset: "optic-lobe"
     roi_dataset: Nern2024roi
-    runner: src/vfb_connectomics_import/curation/optic_lobe.py
+    runner: src/vfb_connectomics_import/connectivity/cli/neuprint.py
     stages:
       dataset:
         fill:   {type: kb_dataset}
         update: {type: neuprint_upstream}
         live:   {type: pdb_cypher}
-      neurons: {fill: {type: pdb_cypher, expect: exists}, live: {type: pdb_cypher}}
+      neurons: {fill: {type: kb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
       n2n:     {fill: {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_jrc_ol.owl.gz}, live: {type: pdb_cypher}}
-      n2r:  {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_optic-lobe.owl.gz'}, live: {type: pdb_cypher}}
+      n2r:     {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_optic-lobe.owl.gz'}, live: {type: pdb_cypher}}
       nblast:  {fill: {type: nblast}, live: {type: nblast}}
-      nt:      {fill: {type: nt_predictions}, live: {type: nt_predictions}}
+      nt:      {fill: {type: nt_release}, live: {type: nt_predictions}}
       types:   {fill: {type: typing}, live: {type: typing}}
       retired: {fill: {type: retired}, live: {type: retired}}
 
@@ -201,29 +203,28 @@ connectomes:
     vfb_dataset: Dorkenwald2023
     vfb_site: flywire783
     roi_dataset: Dorkenwald2023roi
-    runner: src/vfb_connectomics_import/curation/flywire.py
+    runner: src/vfb_connectomics_import/connectivity/cli/flywire.py
     stages:
-      dataset: {fill: {type: kb_dataset}, live: {type: pdb_cypher}}
-      neurons: {fill: {type: pdb_cypher, expect: exists}, live: {type: pdb_cypher}}
+      dataset:
+        fill:   {type: kb_dataset}
+        update: {type: codex_version, dataset: FAFB}   # Codex home page: the version it serves
+        live:   {type: pdb_cypher}
+      neurons: {fill: {type: kb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
-      n2n:  {fill: {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_flywire_fafb.owl.gz}, live: {type: pdb_cypher}}
-      n2r:  {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_flywire.owl.gz'}, live: {type: pdb_cypher}}
+      n2n:     {fill: {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_flywire_fafb.owl.gz}, live: {type: pdb_cypher}}
+      n2r:     {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_flywire.owl.gz'}, live: {type: pdb_cypher}}
       nblast:  {fill: {type: nblast}, live: {type: nblast}}
-      nt:      {fill: {type: nt_predictions}, live: {type: nt_predictions}}
+      nt:      {fill: {type: nt_release}, live: {type: nt_predictions}}
       types:   {fill: {type: typing}, live: {type: typing}}
       retired: {fill: {type: retired}, live: {type: retired}}
 
   - id: banc
     label: "BANC"
     provider: gcs
-    # TARGET is v888 (KB DataSet Bates2026, Site BANC888 — already is_data_source
-    # there). PDB has the v888 neurons (145,943 under Bates2026, checked 2026-10-12)
-    # but their synapsed_to edges are still the v626-derived file: only the 63,959
-    # neurons whose root ids survived from v626 carry any. KB and PDB spell BANC
-    # short_forms identically, so no kb_* overrides.
+    # KB and PDB spell BANC short_forms identically, so no kb_* overrides.
     version: "888"
-    vfb_dataset: Bates2026         # v626 was Bates2025; 15,779 of its neurons are dropped in v888
+    vfb_dataset: Bates2026         # v626 was Bates2025
     vfb_site: BANC888
     roi_dataset: Bates2026roi
     runner: src/vfb_connectomics_import/connectivity/cli/banc.py
@@ -232,14 +233,13 @@ connectomes:
         fill:   {type: kb_dataset}
         update: {type: gcs_versions, bucket: lee-lab_brain-and-nerve-cord-fly-connectome, prefix: 'neuron_connectivity/', pattern: 'v(\d+)'}
         live:   {type: pdb_cypher}
-      # 146,511 v888 neurons are in the KB, unreleased — see the malecns entry.
       neurons: {fill: {type: kb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
       n2n:     {fill: {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_BANC_n2n.owl.gz}, live: {type: pdb_cypher}}
-      n2r:  {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_banc.owl.gz'}, live: {type: pdb_cypher}}
+      n2r:     {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_banc.owl.gz'}, live: {type: pdb_cypher}}
       nblast:  {fill: {type: nblast}, live: {type: nblast}}
-      nt:      {fill: {type: nt_predictions}, live: {type: nt_predictions}}
+      nt:      {fill: {type: nt_release}, live: {type: nt_predictions}}
       types:   {fill: {type: typing}, live: {type: typing}}
       retired: {fill: {type: retired}, live: {type: retired}}
 
@@ -257,6 +257,7 @@ connectomes:
     version: "1816"
     vfb_dataset: FANC1816
     vfb_site: FANC_v1816
+    runner: src/vfb_connectomics_import/connectivity/cli/fanc.py
     # roi_dataset: none planned in the load design; set it once a FANC ROI
     # DataSet exists, until then the ROIs cell is hatched (no probe).
     stages:
@@ -270,12 +271,9 @@ connectomes:
       n2n:     {fill: {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_fanc.owl.gz}, live: {type: pdb_cypher}}
       n2r:     {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_fanc.owl.gz'}, live: {type: pdb_cypher}}
       nblast:  {fill: {type: nblast}, live: {type: nblast}}
-      # No published per-neuron NT predictions for FANC (only hemilineage-inferred
-      # NTs in CAVE, not used; see vfb-neurotransmitter-predictions README).
-      nt:      {fill: {type: nt_predictions}, live: {type: nt_predictions}}
+      nt:      {fill: {type: not_applicable, reason: "no published per-neuron NT predictions (hemilineage-inferred NTs in CAVE are not used; see the vfb-neurotransmitter-predictions README)"}}
       types:   {fill: {type: typing}, live: {type: typing}}
-      # First release of this dataset, so there is no older Site to retire; the
-      # retired probe would report done before anything is loaded, so leave it off.
+      retired: {fill: {type: not_applicable, reason: "first release of this dataset: no earlier Site to retire"}}
 
   - id: fafb
     label: "FAFB (CATMAID)"
@@ -285,18 +283,18 @@ connectomes:
     issue: 8
     stages:
       dataset: {fill: {type: kb_dataset, single_dataset: false}, live: {type: pdb_cypher}}
-      neurons: {fill: {type: pdb_cypher, expect: exists}, live: {type: pdb_cypher}}
+      neurons: {fill: {type: kb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
       # Built from the live CATMAID server by every release (connectome-catmaid), so
       # there is no committed file to read: done = loaded in PDB.
-      n2n:  {fill: {type: pdb_cypher}, live: {type: pdb_cypher}}
+      n2n:     {fill: {type: pdb_cypher}, live: {type: pdb_cypher}}
       # Not built yet (issue #8); turns green when vfb-region-connectivity publishes it.
-      n2r:  {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_catmaid-fafb.owl.gz'}}
+      n2r:     {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_catmaid-fafb.owl.gz'}}
+      nblast:  {fill: {type: nblast}, live: {type: nblast}}
+      nt:      {fill: {type: not_applicable, reason: "no NT predictions for CATMAID tracings"}}
       # CATMAID annotations are sparser and typed as far as they allow, so any
       # typing counts as done; the tooltip still gives the share.
-      nblast:  {fill: {type: nblast}, live: {type: nblast}}
-      nt:      {fill: {type: nt_predictions}, live: {type: nt_predictions}}
       types:   {fill: {type: typing, min_fraction: 0}, live: {type: typing, min_fraction: 0}}
       retired: {fill: {type: retired}, live: {type: retired}}
 
@@ -309,15 +307,15 @@ connectomes:
     issue: 15
     stages:
       dataset: {fill: {type: kb_dataset, single_dataset: false}, live: {type: pdb_cypher}}
-      neurons: {fill: {type: pdb_cypher, expect: exists}, live: {type: pdb_cypher}}
+      neurons: {fill: {type: kb_cypher, expect: exists}, live: {type: pdb_cypher}}
       skel:    {fill: {type: images}, live: {type: images}}
       rois:    {fill: {type: rois}, live: {type: rois}}
-      n2n:  {fill: {type: pdb_cypher}, live: {type: pdb_cypher}}
+      n2n:     {fill: {type: pdb_cypher}, live: {type: pdb_cypher}}
       # Not built yet (issue #15).
-      n2r:  {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_catmaid-l1em.owl.gz'}}
+      n2r:     {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_catmaid-l1em.owl.gz'}}
+      nblast:  {fill: {type: nblast}, live: {type: nblast}}
+      nt:      {fill: {type: not_applicable, reason: "no NT predictions for CATMAID tracings"}}
       # CATMAID annotations are sparser and typed as far as they allow, so any
       # typing counts as done; the tooltip still gives the share.
-      nblast:  {fill: {type: nblast}, live: {type: nblast}}
-      nt:      {fill: {type: nt_predictions}, live: {type: nt_predictions}}
       types:   {fill: {type: typing, min_fraction: 0}, live: {type: typing, min_fraction: 0}}
       retired: {fill: {type: retired}, live: {type: retired}}

@@ -28,7 +28,8 @@ import urllib.request
 import urllib.error
 import zlib
 
-FILL_STATES = ("done", "needs_update", "in_progress", "not_started", "unknown")
+FILL_STATES = ("done", "needs_update", "in_progress", "not_started", "unknown",
+               "not_applicable")
 
 _HTTP_TIMEOUT = 25
 
@@ -555,6 +556,34 @@ def probe_gcs_versions(cfg, ctx, connectome):
     if _parse_version(local) < _parse_version(latest):
         return True, "gcs v%s available (current Site v%s)" % (latest, local)
     return False, "up to date (gcs latest v%s)" % latest
+
+
+
+_CODEX_TILE_RE = r'dataset_tile_title">\s*%s\s*<small>\s*v(\d+(?:\.\d+)*)'
+
+
+def probe_codex_version(cfg, ctx, connectome):
+    """Update probe: the version FlyWire Codex serves for a dataset, read from the
+    dataset tiles on its public home page (cfg `dataset`, e.g. FAFB). Codex's API
+    needs a Google sign-in, and the page shows only the version Codex serves, not
+    a list, so this says whether that version is newer than ours."""
+    name = cfg.get("dataset")
+    if not name:
+        return None, "codex check skipped (no dataset)"
+    try:
+        page = _get(cfg.get("url", "https://codex.flywire.ai/"))
+    except Exception as e:                # noqa: BLE001
+        return None, "codex unreachable: %s" % e
+    m = re.search(_CODEX_TILE_RE % re.escape(name), page)
+    if not m:
+        return None, "could not find a %s version on the Codex home page" % name
+    latest = m.group(1)
+    local = _built_version(connectome)
+    if not local:
+        return None, "codex %s v%s (no local version to compare)" % (name, latest)
+    if _parse_version(local) < _parse_version(latest):
+        return True, "codex serves %s v%s (current Site v%s)" % (name, latest, local)
+    return False, "up to date (codex serves %s v%s)" % (name, latest)
 
 
 def _default_live_query(stage_id, site):
@@ -1153,6 +1182,76 @@ def probe_nt_predictions(cfg, ctx, connectome, stage_id=None):
     return "done", detail
 
 
+_EARLIER_SITES_Q = ("MATCH (old:Site)-[:term_replaced_by*1..8]->(:Site {short_form:$sf}) "
+                    "RETURN DISTINCT old.short_form")
+
+
+def _earlier_sites(ctx, connectome):
+    """Short_forms of every Site the current one replaced, from both stores."""
+    key = ("_earlier", connectome.get("vfb_site"), connectome.get("kb_site"))
+    if key not in ctx:
+        found = set()
+        for store in ("kb", "pdb"):
+            try:
+                rows = _cypher(ctx, store, _EARLIER_SITES_Q,
+                               {"sf": _store_site(connectome, store)})
+            except Exception:             # noqa: BLE001
+                continue
+            found.update(r[0] for r in rows if r and r[0])
+        ctx[key] = found
+    return ctx[key]
+
+
+_NT_REPO = "VirtualFlyBrain/vfb-neurotransmitter-predictions"
+_NT_MAKEFILE = "src/ontology/VFB_NT.Makefile"
+
+
+def probe_nt_release(cfg, ctx, connectome, stage_id=None):
+    """NT predictions: which Site the published predictions were built from.
+
+    The release loads VFB_NT.owl.gz from the latest GitHub release of
+    vfb-neurotransmitter-predictions (vfb-k8s nt-publish). The OWL does not say
+    which connectome versions it used; VFB_NT.Makefile names the Site
+    short_form for each dataset, so this reads it at that release's tag:
+
+      current Site named                 -> done
+      only an earlier Site named         -> needs_update
+      no Site of this connectome named   -> not_started
+    """
+    repo = cfg.get("repo", _NT_REPO)
+    try:
+        rel = ctx.get(("_nt_release", repo))
+        if rel is None:
+            gh_token = os.environ.get("GITHUB_TOKEN")
+            rel = json.loads(_get(
+                "https://api.github.com/repos/%s/releases/latest" % repo,
+                headers={"Authorization": "Bearer " + gh_token} if gh_token else None))
+            ctx[("_nt_release", repo)] = rel
+        tag = rel["tag_name"]
+        mk_key = ("_nt_makefile", repo, tag)
+        if mk_key not in ctx:
+            ctx[mk_key] = _get("https://raw.githubusercontent.com/%s/%s/%s" % (
+                repo, urllib.parse.quote(tag), cfg.get("makefile", _NT_MAKEFILE)))
+        text = ctx[mk_key]
+    except Exception as e:                # noqa: BLE001
+        return "unknown", "%s release unreachable: %s" % (repo, e)
+    named = {_norm_site(t) for t in re.findall(r"'([^'\s]+)'", text)}
+    current = connectome.get("kb_site") or connectome.get("vfb_site")
+    where = "release %s of %s" % (tag, repo)
+    if _norm_site(current) in named or _norm_site(connectome.get("vfb_site")) in named:
+        return "done", "%s built from Site %s" % (where, current)
+    older = sorted(sf for sf in _earlier_sites(ctx, connectome) if _norm_site(sf) in named)
+    if older:
+        return "needs_update", "%s built from earlier Site %s, not %s" % (
+            where, ", ".join(older), current)
+    return "not_started", "%s names no Site of this connectome" % where
+
+
+def probe_not_applicable(cfg, ctx, connectome, stage_id=None):
+    """A stage that will not be done for this connectome (cfg `reason`)."""
+    return "not_applicable", cfg.get("reason") or "not applicable"
+
+
 _RETIRED_Q = ("MATCH (t:Site {short_form:$sf}) "
               "MATCH (old:Site)-[:term_replaced_by*1..8]->(t) "
               "OPTIONAL MATCH (old)<-[:database_cross_reference]-(n:Individual) "
@@ -1248,6 +1347,8 @@ _FILL = {
     "retired": probe_retired,
     "nblast": probe_nblast,
     "nt_predictions": probe_nt_predictions,
+    "nt_release": probe_nt_release,
+    "not_applicable": probe_not_applicable,
 }
 
 # Fill probes that can also be a cell's live probe, run against PDB.
@@ -1344,6 +1445,7 @@ def run_fill(cfg, ctx, connectome, stage_id, carry_over=True):
 _UPDATE = {
     "neuprint_upstream": probe_neuprint_upstream,
     "gcs_versions": probe_gcs_versions,
+    "codex_version": probe_codex_version,
 }
 
 

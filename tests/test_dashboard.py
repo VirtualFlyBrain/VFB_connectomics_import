@@ -330,3 +330,59 @@ def test_live_probe_does_not_carry_over(monkeypatch):
     _carry_over_cypher(monkeypatch, {"New": [10, 0], "Old": [10, 5]})
     live, _ = probes.run_live({"type": "nt_predictions"}, {}, {"vfb_site": "New"}, "nt")
     assert live is False
+
+
+_MAKEFILE = ("my-venv/bin/python3 make_neuprint_template.py $(CUTOFF) $(TOKEN) "
+             "'male-cns:v1.0' 'male-cns_v1_0' &&\\\n"
+             "my-venv/bin/python3 make_template_from_file.py $(CUTOFF) 'BANC626' "
+             "'data/banc_predictions.tsv'\n")
+
+
+def _fake_nt_release(monkeypatch, earlier=()):
+    def get(url, headers=None):
+        if url.endswith("/releases/latest"):
+            return '{"tag_name": "v1"}'
+        assert "/v1/src/ontology/VFB_NT.Makefile" in url
+        return _MAKEFILE
+    monkeypatch.setattr(probes, "_get", get)
+    monkeypatch.setattr(probes, "_cypher", lambda ctx, store, q, params=None:
+                        [[e] for e in earlier] if store == "kb" else [])
+
+
+def test_nt_release(monkeypatch):
+    _fake_nt_release(monkeypatch)
+    # The KB spelling matches the PDB one once normalised.
+    state, detail = probes.probe_nt_release(
+        {}, {}, {"vfb_site": "male_cns_v1_0", "kb_site": "male-cns_v1_0"})
+    assert state == "done" and "release v1" in detail
+    _fake_nt_release(monkeypatch, earlier=["BANC626"])
+    state, detail = probes.probe_nt_release({}, {}, {"vfb_site": "BANC888"})
+    assert state == "needs_update" and "earlier Site BANC626" in detail
+    _fake_nt_release(monkeypatch)
+    assert probes.probe_nt_release({}, {}, {"vfb_site": "flywire783"})[0] == "not_started"
+
+
+def test_nt_release_unreachable(monkeypatch):
+    def get(url, headers=None):
+        raise OSError("down")
+    monkeypatch.setattr(probes, "_get", get)
+    state, detail = probes.probe_nt_release({}, {}, {"vfb_site": "S"})
+    assert state == "unknown" and "unreachable" in detail
+
+
+_CODEX = ('<h2 class="dataset_tile_title">FAFB <small>v783 (CB)</small></h2>'
+          '<h2 class="dataset_tile_title">BANC <small>v888 (CNS)</small></h2>')
+
+
+def test_codex_version(monkeypatch):
+    monkeypatch.setattr(probes, "_get", lambda url, headers=None: _CODEX)
+    cfg = {"dataset": "FAFB"}
+    assert probes.probe_codex_version(cfg, {}, {"version": "783"})[0] is False
+    needs, detail = probes.probe_codex_version(cfg, {}, {"version": "630"})
+    assert needs is True and "v783" in detail
+    assert probes.probe_codex_version({"dataset": "MCNS"}, {}, {"version": "1"})[0] is None
+
+
+def test_not_applicable():
+    state, detail = probes.run_fill({"type": "not_applicable", "reason": "none"}, {}, {}, "nt")
+    assert (state, detail) == ("not_applicable", "none")
