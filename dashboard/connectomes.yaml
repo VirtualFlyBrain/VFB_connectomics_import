@@ -257,17 +257,21 @@ connectomes:
     version: "1816"
     vfb_dataset: FANC1816
     vfb_site: FANC_v1816
+    # 42 left and right neuropil and tract regions, loaded in release v26.12.06.
+    roi_dataset: FANC1816roi
     runner: src/vfb_connectomics_import/connectivity/cli/fanc.py
-    # roi_dataset: none planned in the load design; set it once a FANC ROI
-    # DataSet exists, until then the ROIs cell is hatched (no probe).
     stages:
       dataset:
         fill:   {type: kb_dataset}
         update: {type: gcs_versions, bucket: lee-lab_female-adult-nerve-cord, prefix: 'CAVE/', pattern: 'v(\d+)'}
         live:   {type: pdb_cypher}
       neurons: {fill: {type: kb_cypher, expect: exists}, live: {type: pdb_cypher}}
-      # Meshes for 7,149 neurons, nucleus images for the rest (load design)
-      skel:    {fill: {type: images}, live: {type: images}}
+      # Load design (Management FANC/v1816/README.md): a mesh for 7,149 cells, the
+      # nucleus for 11,898, and no image for 2,958 that have neither in the public
+      # layers. So 19,047 of 22,005 (86.6%) is complete for this dataset, and the
+      # bar is set just under that instead of the default 99%.
+      skel:    {fill: {type: images, min_fraction: 0.86}, live: {type: images, min_fraction: 0.86}}
+      rois:    {fill: {type: rois}, live: {type: rois}}
       n2n:     {fill: {type: owl_file, path: src/vfb_connectomics_import/connectivity/data_owl/connectome_fanc.owl.gz}, live: {type: pdb_cypher}}
       n2r:     {fill: {type: owl_file, url: 'https://raw.githubusercontent.com/VirtualFlyBrain/vfb-region-connectivity/main/region_connectivity_fanc.owl.gz'}, live: {type: pdb_cypher}}
       nblast:  {fill: {type: nblast}, live: {type: nblast}}
